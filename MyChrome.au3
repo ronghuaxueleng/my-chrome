@@ -4,12 +4,17 @@
 #AutoIt3Wrapper_Compile_Both=y
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_Res_Description=Google Chrome Portable
-#AutoIt3Wrapper_Res_Fileversion=3.8.1.0
+#AutoIt3Wrapper_Res_Fileversion=3.8.2.0
 #AutoIt3Wrapper_Res_LegalCopyright=甲壳虫<jdchenjian@gmail.com>
 #AutoIt3Wrapper_Res_Language=1033
 #AutoIt3Wrapper_AU3Check_Parameters=-q
 #AutoIt3Wrapper_Run_Au3Stripper=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
+
+#pragma compile(FileVersion, 3.8.2.0)
+#pragma compile(ProductVersion, 3.8.2)
+#pragma compile(FileDescription, Google Chrome Portable)
+#pragma compile(LegalCopyright, 甲壳虫<jdchenjian@gmail.com>)
 
 #include <Date.au3>
 #include <Constants.au3>
@@ -32,7 +37,7 @@
 #include "AppMute.au3"
 
 Global $WinVersion = _WinAPI_GetVersion()
-Global Const $AppVersion = "3.8.1" ; MyChrome version
+Global Const $AppVersion = "3.8.2" ; MyChrome version
 Global $AppName = StringRegExpReplace(@ScriptName, "\.[^.]*$", "")
 Global $inifile = @ScriptDir & "\" & $AppName & ".ini"
 Global $Language = IniRead($inifile, "Settings", "Language", "Auto")
@@ -42,6 +47,9 @@ Global $UserAgent = "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 Chrome/56.0
 
 #include "SimpleMultiThreading.au3"
 #include "IAccessible.au3"
+#include "UpdateFiles.au3"
+#include "PortableProfile.au3"
+#include "LauncherUpdate.au3"
 
 Opt("TrayAutoPause", 0)
 Opt("TrayMenuMode", 3) ; Default tray menu items (Script Paused/Exit) will not be shown.
@@ -78,6 +86,7 @@ Global $ChromeFileVersion, $ChromeLastChange, $LatestChromeVer, $LatestChromeUrl
 Global $DefaultChromeDir, $DefaultChromeVer, $DefaultUserDataDir
 Global $TrayTipProgress = 0
 Global $iThreadPid, $DownloadThreads
+Global $downloadLock = 0
 
 ; Mouse events
 Const $AU3_LCLICK = 0x0400 + 0x1A02
@@ -208,7 +217,7 @@ Opt("ExpandEnvStrings", 1)
 EnvSet("APP", @ScriptDir)
 ; Show settings GUI if The first cmdline parameter is "-set"，
 ; or first run, Chrome.exe or userdata not exists
-If ($cmdline[0] = 1 And $cmdline[1] = "-set") Or $FirstRun Or Not FileExists($ChromePath) Or Not FileExists($UserDataDir) Then
+If ($cmdline[0] = 1 And $cmdline[1] = "-set") Or $FirstRun Or (Not FileExists($ChromePath) And Not ChromeUpdatePending($ChromePath)) Or Not FileExists($UserDataDir) Then
 	CreateSettingsShortcut(@ScriptDir & "\" & $AppName & ".vbs")
 	Settings()
 EndIf
@@ -222,7 +231,7 @@ If IsAdmin() And $cmdline[0] = 1 And $cmdline[1] = "-SetDefaultGlobal" Then
 	Exit
 EndIf
 
-CheckEnv()
+If Not CheckEnv($UserDataDir) Then Exit 1
 
 ;~ write file "First Run" to prevent chrome from generating shortcut on desktop
 If Not FileExists($ChromeDir & "\First Run") Then FileWrite($ChromeDir & "\First Run", "")
@@ -246,13 +255,22 @@ If $CacheSize <> 0 Then
 	$PortableParam &= ' --disk-cache-size=' & $CacheSize
 EndIf
 
-Local $ChromeIsRunning = AppIsRunning($ChromePath)
-If Not $ChromeIsRunning And FileExists($ChromeDir & "\~updated") Then
+Local $launchLock = LockDirectory($ChromeDir)
+If Not $launchLock Then
+	MsgBox(48, "MyChrome", lang("Update", "UpdateInProgress", "浏览器正在更新，请稍后重试。"))
+	Exit 1
+EndIf
+If Not AppIsRunning($ChromePath) And ChromeUpdatePending($ChromePath) Then
 	ApplyUpdate()
+	If @error = 2 Or Not FileExists($ChromePath) Then
+		UnlockDirectory($launchLock)
+		Exit 1
+	EndIf
 EndIf
 
 ; start chrome
 $AppPID_Browser = Run('"' & $ChromePath & '" ' & $PortableParam & ' ' & $Params, $ChromeDir)
+UnlockDirectory($launchLock)
 
 FileChangeDir(@ScriptDir)
 CreateSettingsShortcut(@ScriptDir & "\" & $AppName & ".vbs")
@@ -791,7 +809,7 @@ Func lang($Section, $Key, $DefaltStr)
 EndFunc   ;==>lang
 
 ;#include <WinAPI.au3>
-Func GetIEProxy(ByRef $Sever, ByRef $Port)
+Func GetIEProxy(ByRef $Sever, ByRef $Port, $url = "https://www.google.com")
 	$Sever = ""
 	$Port = ""
 	Local $aIEproxy = _WinHttpGetIEProxyConfigForCurrentUser()
@@ -816,7 +834,6 @@ Func GetIEProxy(ByRef $Sever, ByRef $Port)
 			DllStructSetData($WINHTTP_AUTOPROXY_OPTIONS, "lpszAutoConfigUrl", DllStructGetPtr($tPacAddress))
 
 			Local $hOpen = _WinHttpOpen()
-			$url = "https://www.google.com"
 			Local $aCall = DllCall($hWINHTTPDLL__WINHTTP, "bool", "WinHttpGetProxyForUrl", _
 					"handle", $hOpen, _
 					"wstr", $url, _
@@ -866,33 +883,43 @@ Func GetChromeLastChange($path)
 	Return ""
 EndFunc   ;==>GetChromeLastChange
 
-Func CheckEnv()
-	Local $oldstr, $var, $EnvString, $variations_seed, $variations_seed_signature
-	$EnvString = FileRead($UserDataDir & "\EnvId")
-	If $EnvString = $EnvID Then Return
-	FileDelete($UserDataDir & "\EnvId")
-
-	If FileExists($UserDataDir & "\Local State") Then
-		$EnvString = FileWrite($UserDataDir & "\EnvId", $EnvID)
-		FileInstall(".\Local State.MyChrome", $UserDataDir & "\Local State.MyChrome", 1)
-		$var = FileRead($UserDataDir & "\Local State.MyChrome")
-		FileDelete($UserDataDir & "\Local State.MyChrome")
-		Local $match = StringRegExp($var, '(?i)("variations.*_seed": *"\S+?")', 1)
-		If Not @error Then $variations_seed = $match[0]
-		$match = StringRegExp($var, '(?i)("variations_seed_signature": *"\S+?")', 1)
-		If Not @error Then $variations_seed_signature = $match[0]
-		$oldstr = FileRead($UserDataDir & "\Local State")
-		$var = StringRegExpReplace($oldstr, '(?i)"variations.*_seed": *"\S+?"', $variations_seed)
-		If Not @error Then
-			$var = StringRegExpReplace($var, '(?i)"variations_seed_signature": *"\S+?"', $variations_seed_signature)
-			If $var <> $oldstr Then
-				Local $file = FileOpen($UserDataDir & "\Local State", 2 + 256)
-				FileWrite($file, $var)
-				FileClose($file)
+Func CheckEnv(ByRef $dataDir)
+	Local $environment = ProfileEnvironment($EnvID)
+	Local $path = "", $needsCopy = False, $cancelled = False
+	Local $lock = LockDirectory($dataDir)
+	If $lock And $environment Then
+		$path = SelectProfile($dataDir, $EnvID, $environment)
+		$needsCopy = @extended
+		If $needsCopy = 2 Then
+			Local $owner = lang("Profile", "LegacyOwner", "此旧版配置只记录了电脑。若确认是原 Windows 账户，请选“是”沿用原目录。“否”会创建独立副本，“取消”会退出。")
+			Switch MsgBox(35 + 256, "MyChrome", $owner)
+				Case 6
+					$path = ""
+					If WriteProfileMarker($dataDir, $environment) Then $path = $dataDir
+				Case 7
+					If Not CopyProfileForEnvironment($dataDir, $path, $environment) Then $path = ""
+				Case Else
+					$cancelled = True
+					$path = ""
+			EndSwitch
+		ElseIf $needsCopy Then
+			Local $message = lang("Profile", "CreateCopy", "此配置来自其他 Windows 环境，或尚未记录原账户。创建当前账户的副本并启动吗？原目录将保留。请先关闭使用它的 Chrome。密码可通过原先启用的 Chrome 同步恢复，网站可能需要重新登录。")
+			If MsgBox(36 + 256, "MyChrome", $message & @CRLF & @CRLF & $path) = 6 Then
+				If Not CopyProfileForEnvironment($dataDir, $path, $environment) Then $path = ""
+			Else
+				$cancelled = True
+				$path = ""
 			EndIf
 		EndIf
 	EndIf
-EndFunc   ;==>CheckEnv
+	If $lock Then UnlockDirectory($lock)
+	If Not $path Then
+		If Not $cancelled Then MsgBox(16, "MyChrome", lang("Profile", "PrepareFailed", "无法准备用户数据目录。请检查磁盘空间和目录权限，并关闭使用此目录的 Chrome。") & @CRLF & $dataDir)
+		Return False
+	EndIf
+	$dataDir = $path
+	Return True
+EndFunc
 
 Func CloseRegHandle()
 	If $hEvent_Reg Then
@@ -1130,23 +1157,40 @@ EndFunc   ;==>FindChromeProgid
 
 ;~ check MyChrome update
 Func CheckAppUpdate()
-	Local $UpdateInfo, $match, $LatestAppVer, $msg, $update, $url, $updated
-	Local $flag_url = "url", $flag_update = "update"
-	If @AutoItX64 Then
-		$flag_url &= "_x64"
-	EndIf
-
-	If $LangFile Then
-		If StringInStr($LangFile, "zh-TW.ini") Then
-			$flag_update &= "_zh-TW"
-		Else
-			$flag_update &= "_en-US"
-		EndIf
-	EndIf
-
+	If Not @Compiled Then Return ; the .au3 source is not an installation target
 	$AppUpdateLastCheck = _NowCalc()
 	IniWrite($inifile, "Settings", "AppUpdateLastCheck", $AppUpdateLastCheck)
-
+	Local $server = $ProxySever, $port = $ProxyPort
+	If $ProxyType = "SYSTEM" Then GetIEProxy($server, $port, "https://" & $AppUpdateHost & $AppUpdateRoot & "Update.txt")
+	If $ProxyType = "DIRECT" Then $server = ""
+	Local $manifest = ReadReleaseManifest($UserAgent, $server, $port)
+	Local $version = ReleaseField($manifest, "latest"), $suffix = "", $notesKey = "update"
+	If @AutoItX64 Then $suffix = "_x64"
+	Local $url = ReleaseArchiveURL($version, $suffix)
+	If Not $url Or VersionCompare($version, $AppVersion) <= 0 Then Return
+	Local $digest = ReleaseField($manifest, "sha256" & $suffix)
+	If Not StringRegExp($digest, '(?i)^[a-f0-9]{64}$') Then Return
+	If $LangFile Then
+		$notesKey &= "_en-US"
+		If StringInStr($LangFile, "zh-TW.ini") Then $notesKey = "update_zh-TW"
+	EndIf
+	Local $notes = StringReplace(ReleaseField($manifest, $notesKey), "\n", @CRLF)
+	Local $prompt = lang("AppUpdate", "UpdateTips", '%s 可以更新，是否立即下载？\n\n您的版本： %s，最新版本： %s\n\n%s')
+	If Not IsHWnd($hSettings) And MsgBox(68, "MyChrome", StringFormat($prompt, "MyChrome", $AppVersion, $version, $notes)) <> 6 Then Return
+	Local $updated = UpdateApp(@ScriptFullPath, $url, $digest)
+	If $updated = 1 Then
+		MsgBox(64, "MyChrome", StringFormat(lang("AppUpdate", "Updated", "%s 已更新至 %s !"), "MyChrome", $version))
+	ElseIf $updated = 0 Then
+		Local $failed = lang("AppUpdate", "UpdateFailed", '%s 自动更新失败！\n\n是否去软件发布页手动下载？')
+		If MsgBox(20, "MyChrome", StringFormat($failed, "MyChrome")) = 6 Then ShellExecute("https://github.com/" & $AppRepository & "/tree/master/release")
+	EndIf
+	Return $updated
+EndFunc
+Func UpdateApp($exe, $url, $digest)
+	Local $temp = _TempFile(@ScriptDir, "~launcher-")
+	Local $file = $temp & "\MyChrome.7z"
+	Local $iBytesSize, $updated = 0
+	If Not DirCreate($temp) Then Return 0
 	If $ProxyType = "SYSTEM" Then
 		HttpSetProxy(0)
 	ElseIf $ProxyType = "DIRECT" Or Not $ProxySever Then
@@ -1154,48 +1198,11 @@ Func CheckAppUpdate()
 	Else
 		HttpSetProxy(2, $ProxySever & ":" & $ProxyPort)
 	EndIf
-	$UpdateInfo = BinaryToString(InetRead("http://code.taobao.org/svn/mychrome/trunk/Update.txt", 27), 4)
-	$UpdateInfo = StringStripWS($UpdateInfo, 3)
-
-	$LangUpdateTips = lang("AppUpdate", "UpdateTips", _
-			'%s 可以更新，是否立即下载？\n\n您的版本： %s，最新版本： %s\n\n%s')
-	$LangUpdated = lang("AppUpdate", "Updated", '%s 已更新至 %s !')
-	$LangUpdateFailed = lang("AppUpdate", "UpdateFailed", '%s 自动更新失败！\n\n是否去软件发布页手动下载？')
-
-	$match = StringRegExp($UpdateInfo, '(?ism)^\W*latest=(\N+)$.*^\W*' & _
-			$flag_url & '=(\N+)$.*^\W*' & _
-			$flag_update & '=(\N*)$', 1)
-	If Not @error Then
-		$LatestAppVer = $match[0]
-		$url = $match[1]
-		$update = StringReplace($match[2], "\n", @CRLF)
-		If VersionCompare($LatestAppVer, $AppVersion) > 0 Then
-			If IsHWnd($hSettings) Then
-				$msg = 6
-			Else
-				$msg = MsgBox(68, 'MyChrome', StringFormat($LangUpdateTips, 'MyChrome', $AppVersion, $LatestAppVer, $update))
-			EndIf
-			If $msg = 6 Then
-				$updated = UpdateApp(@ScriptFullPath, $url)
-				If $updated = 1 Then
-					MsgBox(64, "MyChrome", StringFormat($LangUpdated, 'MyChrome', $LatestAppVer))
-				ElseIf $updated = 0 Then
-					$msg = MsgBox(20, "MyChrome", StringFormat($LangUpdateFailed, 'MyChrome'))
-					If $msg = 6 Then ; Yes
-						OpenWebsite()
-					EndIf
-				EndIf
-			EndIf
-		EndIf
+	Local $hDownload = InetGet($url, $file, $INET_FORCERELOAD + $INET_BINARYTRANSFER, $INET_DOWNLOADBACKGROUND)
+	If Not $hDownload Then
+		DirRemove($temp, 1)
+		Return 0
 	EndIf
-	Return $updated
-EndFunc   ;==>CheckAppUpdate
-Func UpdateApp($exe = @ScriptFullPath, $url = "")
-	Local $temp = @ScriptDir & "\MyChrome_temp"
-	Local $file = $temp & "\MyChrome.7z"
-	Local $iBytesSize, $updated = 0
-	If Not FileExists($temp) Then DirCreate($temp)
-	Local $hDownload = InetGet($url, $file, 19, 1)
 
 	TraySetState(1)
 	TraySetClick(8)
@@ -1224,20 +1231,13 @@ Func UpdateApp($exe = @ScriptFullPath, $url = "")
 			$TrayTipProgress = 0
 		EndIf
 	Until InetGetInfo($hDownload, $INET_DOWNLOADCOMPLETE)
+	Local $downloaded = InetGetInfo($hDownload, $INET_DOWNLOADSUCCESS)
 	InetClose($hDownload)
-	FileSetAttrib($file, "+A")
-	If Not $CancelAppUpdate Then
-		FileInstall("7zr.exe", $temp & "\7zr.exe", 1) ; http://www.7-zip.org/download.html
-		RunWait($temp & '\7zr.exe x "' & $file & '" -y', $temp, @SW_HIDE)
-		If FileExists($temp & "\MyChrome.exe") Then
-			If FileExists($exe) Then
-				FileMove($exe, $exe & ".bak", 9)
-			EndIf
-			FileMove($temp & "\MyChrome.exe", $exe, 9)
-			FileDelete($temp & "\7zr.exe")
-			FileDelete($file)
-			DirCopy($temp, @ScriptDir, 1)
-			$updated = 1
+	If Not $CancelAppUpdate And $downloaded Then
+		Local $lock = LockDirectory($exe)
+		If $lock Then
+			$updated = Number(InstallLauncherArchive($file, $digest, $exe, $temp))
+			UnlockDirectory($lock)
 		EndIf
 	EndIf
 
@@ -1800,26 +1800,28 @@ EndFunc   ;==>GUI_GetUserDataDir
 
 ; copy chrome from system dir
 Func GUI_CopyChromeFromSystem()
-	$ChromePath = GUICtrlRead($hChromePath)
+	$ChromePath = FullPath(GUICtrlRead($hChromePath))
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
-	$LangCloseChromeTips = lang("GUI", "CloseChromeTips", '请关闭 Google Chrome 浏览器以便完成更新。\n是否强制关闭？')
-	$ChromeIsRunning = ChromeIsRunning($ChromePath, StringFormat($LangCloseChromeTips, 0))
-	If $ChromeIsRunning Then Return
-	$LangCopyChromeFromSys = lang("GUI", "CopyChromeFromSys", '正在复制 Chrome 程序文件...')
-	_GUICtrlStatusBar_SetText($hStausbar, $LangCopyChromeFromSys)
-	SplashTextOn("MyChrome", $LangCopyChromeFromSys, 300, 100)
-	FileCopy($DefaultChromeDir & "\*.*", $ChromeDir & "\", 1 + 8)
-	DirCopy($DefaultChromeDir & "\" & $DefaultChromeVer, $ChromeDir, 1)
-	SplashOff()
-	If StringRegExpReplace($ChromePath, ".*\\", "") <> "chrome.exe" Then
-		FileMove($ChromeDir & "\chrome.exe", $ChromePath, 1)
+	Local $lock = LockDirectory($ChromeDir)
+	If Not $lock Then
+		MsgBox(48, "MyChrome", lang("Update", "UpdateInProgress", "浏览器正在更新，请稍后重试。"), 0, $hSettings)
+		Return
 	EndIf
-	Local $chromedll = StringRegExpReplace($ChromePath, "[^\\]+$", "chrome.dll")
-	$ChromeFileVersion = FileGetVersion($chromedll, "FileVersion")
-	$ChromeLastChange = GetChromeLastChange($chromedll)
-	GUICtrlSetData($hCurrentVer, $ChromeFileVersion & "  " & $ChromeLastChange)
-	_GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "CopyChromeSuccessful", '提取 Google Chrome 程序文件成功！'))
-EndFunc   ;==>GUI_CopyChromeFromSystem
+	Local $prompt = lang("GUI", "CloseChromeTips", '请关闭 Google Chrome 浏览器以便完成更新。\n是否强制关闭？')
+	If Not ChromeIsRunning($ChromePath, StringFormat($prompt)) Then
+		Local $copying = lang("GUI", "CopyChromeFromSys", "正在复制 Chrome 程序文件...")
+		_GUICtrlStatusBar_SetText($hStausbar, $copying)
+		DirCreate($ChromeDir)
+		Local $payload = _TempFile($ChromeDir, "~import-")
+		If FileExists($ChromeDir) And StageChromeLayout($DefaultChromeDir, $DefaultChromeVer, $payload, $ChromeDir) Then
+			If ApplyUpdate() Then _GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "CopyChromeSuccessful", "提取 Google Chrome 程序文件成功！"))
+		Else
+			MsgBox(16, "MyChrome", lang("Update", "ExtractChromeFailed", "提取 Google Chrome 程序文件失败！"), 0, $hSettings)
+		EndIf
+		If FileExists($payload) Then DirRemove($payload, 1)
+	EndIf
+	UnlockDirectory($lock)
+EndFunc
 
 ;~ press "OK" in settings
 Func GUI_SettingsOK()
@@ -1994,7 +1996,7 @@ Func GUI_SettingsApply()
 
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
 	Opt("ExpandEnvStrings", 1)
-	If Not FileExists($ChromePath) Then
+	If Not FileExists($ChromePath) And Not ChromeUpdatePending($ChromePath) Then
 		$LangChromeNotExistsTips = lang("GUI", "ChromeNotExistsTips", _
 				'找不到 Chrome 程序文件，请重新设置或者从网络下载：\n%s\n\n需要从网络下载 Google Chrome 的最新版本吗？')
 		Local $msg = MsgBox(36, "MyChrome", StringFormat($LangChromeNotExistsTips, $ChromePath), 0, $hSettings)
@@ -2012,7 +2014,9 @@ Func GUI_SettingsApply()
 		DirCreate($UserDataDir)
 	EndIf
 	If $CopyData = $GUI_CHECKED Then
-		Local $lockfile = $UserDataDir & "\lockfile"
+		Local $importDir = FullPath($UserDataDir)
+		If Not CheckEnv($importDir) Then Return SetError(1)
+		Local $lockfile = $importDir & "\lockfile"
 		While 1
 			If FileExists($lockfile) And FileDelete($lockfile) = 0 Then
 				$LangCopyDataTips = lang("GUI", "CopyDataTips", _
@@ -2023,8 +2027,12 @@ Func GUI_SettingsApply()
 				$LangCopyingUserData = lang("GUI", "CopyingUserData", '正在复制 Chrome 用户数据文件...')
 				_GUICtrlStatusBar_SetText($hStausbar, $LangCopyingUserData)
 				SplashTextOn("MyChrome", $LangCopyingUserData, 300, 100)
-				DirCopy($DefaultUserDataDir, $UserDataDir, 1) ; copy user data
+				Local $copied = (_WinAPI_GetFullPathName($DefaultUserDataDir) = _WinAPI_GetFullPathName($importDir)) Or DirCopy($DefaultUserDataDir, $importDir, 1)
 				SplashOff()
+				If Not $copied Or Not WriteProfileMarker($importDir, ProfileEnvironment($EnvID)) Then
+					MsgBox(16, "MyChrome", lang("Profile", "PrepareFailed", "无法准备用户数据目录。请检查磁盘空间和目录权限，并关闭使用此目录的 Chrome。"))
+					Return SetError(1)
+				EndIf
 				$LangSettingsTips = StringFormat(lang("GUI", "SettingsTips", '双击软件目录下的 "%s.vbs" 文件可显示此窗口'), $AppName)
 				_GUICtrlStatusBar_SetText($hStausbar, $LangSettingsTips)
 				ExitLoop
@@ -2033,7 +2041,7 @@ Func GUI_SettingsApply()
 		GUICtrlSetState($hCopyData, $GUI_UNCHECKED)
 	EndIf
 
-	If Not FileExists($ChromePath) Then
+	If Not FileExists($ChromePath) And Not ChromeUpdatePending($ChromePath) Then
 		MsgBox(64, "MyChrome", lang("GUI", "WillDownloadChrome", '即将从网络下载 Google Chrome 的最新版本！'), 0, $hSettings)
 		GUI_Start_End_ChromeUpdate()
 	EndIf
@@ -2111,7 +2119,7 @@ Func FindChromeVer($dir)
 		If @error Then ExitLoop
 
 		If StringInStr(FileGetAttrib($dir & "\" & $dirName), "D") And FileExists($dir & "\" & $dirName & "\chrome.dll") Then
-			If VersionCompare($dirName, $version) Then
+			If StringRegExp($dirName, '^\d+(?:\.\d+)+$') And VersionCompare($dirName, $version) > 0 Then
 				$version = $dirName
 			EndIf
 		EndIf
@@ -2299,7 +2307,11 @@ EndFunc   ;==>GUI_CheckChromeUpdate
 Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 	$ChromePath = FullPath($ChromePath)
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
-	If ChromeIsUpdating($ChromeDir) Then
+	If $downloadLock Then Return 0
+	$downloadLock = LockDirectory($ChromeDir & "\~update", 0)
+	If Not $downloadLock Or ChromeIsUpdating($ChromeDir) Then
+		If $downloadLock Then UnlockDirectory($downloadLock)
+		$downloadLock = 0
 		If IsHWnd($hSettings) Then
 			MsgBox(64, "MyChrome", lang("Update", "UpdateInProgress", 'Chrome 浏览器上次更新仍在进行中！'), 0, $hSettings)
 		EndIf
@@ -3144,88 +3156,72 @@ EndFunc   ;==>CreateThread
 Func InstallChrome($ChromeInstaller = "")
 	$ChromePath = FullPath($ChromePath)
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
-	Local $TempDir = $ChromeDir & "\~update"
-	If Not FileExists($TempDir) Then DirCreate($TempDir)
-	If $ChromeInstaller = "" Then $ChromeInstaller = $TempDir & "\chrome_installer.exe"
-
-	$LangExtractingChrome = lang("Update", "ExtractingChrome", '正在提取 Google Chrome 程序文件')
+	If $ChromeInstaller = "" Then $ChromeInstaller = $ChromeDir & "\~update\chrome_installer.exe"
+	Local $extracting = lang("Update", "ExtractingChrome", "正在提取 Google Chrome 程序文件")
 	If IsHWnd($hSettings) Then
-		_GUICtrlStatusBar_SetText($hStausbar, $LangExtractingChrome & " ...")
+		_GUICtrlStatusBar_SetText($hStausbar, $extracting)
 	Else
-		TraySetState(1)
-		TraySetClick(0)
-		TraySetToolTip("MyChrome")
-		TraySetOnEvent($TRAY_EVENT_PRIMARYDOWN, "")
-		TrayTip("MyChrome", $LangExtractingChrome & " ...", 5, 1)
+		TrayTip("MyChrome", $extracting, 5, 1)
 	EndIf
-
-	; 解压
-	FileInstall("7zr.exe", $TempDir & "\7zr.exe", 1) ; http://www.7-zip.org/download.html
-	RunWait($TempDir & '\7zr.exe x "' & $ChromeInstaller & '" -y', $TempDir, @SW_HIDE)
-	RunWait($TempDir & '\7zr.exe x "' & $TempDir & '\chrome.7z" -y', $TempDir, @SW_HIDE)
-
-	; 检查主要文件是否存在
-	Local $latest = IniRead($TempDir & "\Update.ini", "general", "latest", "")
-	If Not StringInStr($latest, ".") Then ; 版本号中必须有 .
-		$latest = FileGetVersion($TempDir & "\Chrome-bin\chrome.exe")
-		If Not $latest Then ; 不带版本号
-			Local $file
-			Local $search = FileFindFirstFile("*.*")
-			While 1
-				$file = FileFindNextFile($search)
-				If @error Then ExitLoop
-				If StringRegExp($file, "^[\d\.]+\.[\d\.]+$") Then
-					$latest = $file
-					ExitLoop
-				EndIf
-			WEnd
-			FileClose($search)
-		EndIf
+	Local $lock = LockDirectory($ChromeDir)
+	If Not $lock Then
+		MsgBox(48, "MyChrome", lang("Update", "UpdateInProgress", "浏览器正在更新，请稍后重试。"), 0, $hSettings)
+		Return 0
 	EndIf
-
-	If Not FileExists($TempDir & "\Chrome-bin\chrome.exe") Or Not FileExists($TempDir & "\Chrome-bin\" & $latest & "\chrome.dll") Then
-		MsgBox(64, "MyChrome", lang("Update", "ExtractChromeFailed", '提取 Google Chrome 程序文件失败！'), 0, $hSettings)
-		Return SetError(1, 0, 0) ; 解压错误
+	Local $version = 0
+	If ExtractChromeFiles($ChromeInstaller, $ChromeDir) Then
+		Local $prompt = lang("Update", "UpdateCloseChrome", '是否关闭 Chrome 浏览器以完成更新？\n点击“是”关闭浏览器，点击“否”推迟到下次启动时应用更新。')
+		If Not ChromeIsRunning($ChromePath, StringFormat($prompt)) Then $version = ApplyUpdate()
+	Else
+		MsgBox(16, "MyChrome", lang("Update", "ExtractChromeFailed", "提取 Google Chrome 程序文件失败！"), 0, $hSettings)
 	EndIf
+	UnlockDirectory($lock)
+	Return $version
+EndFunc
 
-	FileMove($TempDir & "\Chrome-bin\*.*", $TempDir & "\Chrome-bin\" & $latest & "\", 9)
-	DirRemove($ChromeDir & "\~updated", 1)
-	DirMove($TempDir & "\Chrome-bin\" & $latest, $ChromeDir & "\~updated", 1)
+Func ExtractChromeFiles($installer, $dir)
+	If Not FileExists($installer) Or Not DirCreate($dir) Then Return False
+	Local $temp = _TempFile($dir, "~extract-")
+	If Not DirCreate($temp) Then Return False
+	Local $tool = $temp & "\7zr.exe", $bin = $temp & "\Chrome-bin", $staged = False
+	Do
+		If Not FileInstall("7zr.exe", $tool, 1) Then ExitLoop
+		Local $result = RunWait('"' & $tool & '" x "' & $installer & '" -y', $temp, @SW_HIDE)
+		If @error Or $result <> 0 Then ExitLoop
+		$result = RunWait('"' & $tool & '" x "' & $temp & '\chrome.7z" -y', $temp, @SW_HIDE)
+		If @error Or $result <> 0 Then ExitLoop
+		Local $version = FindChromeVer($bin)
+		If Not $version Then ExitLoop
+		$staged = StageChromeLayout($bin, $version, $temp & "\payload", $dir)
+	Until True
+	DirRemove($temp, 1)
+	Return $staged
+EndFunc
 
-	; Copy chrome
-	$LangUpdateCloseChrome = lang("Update", "UpdateCloseChrome", _
-			'是否关闭 Chrome 浏览器以完成更新？\n点击“是”强制关闭浏览器，点击“否”推迟到下次启动时应用更新。')
-	$ChromeIsRunning = ChromeIsRunning($ChromePath, StringFormat($LangUpdateCloseChrome, 0))
-	If $ChromeIsRunning Then Return
-	Return ApplyUpdate() ; 返回版本号
-EndFunc   ;==>InstallChrome
+Func ChromeUpdatePending($path)
+	Local $dir, $exe
+	SplitPath(FullPath($path), $dir, $exe)
+	Return FileExists($dir & "\~updated") Or FileExists($dir & "\~mychrome-rollback") Or FileExists($dir & "\~mychrome-previous")
+EndFunc
 
 
 Func ApplyUpdate()
-	$LangApplyUpdate = lang("Update", "ApplyUpdate", '正在应用浏览器更新')
-	If IsHWnd($hSettings) Then
-		_GUICtrlStatusBar_SetText($hStausbar, $LangApplyUpdate & ' ...')
-	ElseIf @TrayIconVisible Then
-		TrayTip("MyChrome", $LangApplyUpdate & ' ...', 5, 1)
+	Local $version = ApplyChromeFiles($ChromeDir, $ChromeExe)
+	Local $error = @error
+	If $error Then
+		Local $message = lang("Update", "ApplyFailed", "浏览器更新失败，更新文件已保留。请关闭使用该目录的程序后重试。")
+		If $error = 2 Then $message = lang("Update", "RecoveryFailed", "尚未完成浏览器更新恢复。请关闭占用文件的程序，并重新启动 MyChrome。")
+		MsgBox(16, "MyChrome", $message, 0, $hSettings)
+		Return SetError($error, 0, 0)
 	EndIf
-	FileMove($ChromeDir & "\~updated\*.*", $ChromeDir, 9)
-	DirCopy($ChromeDir & "\~updated", $ChromeDir, 1)
-
-	If StringRegExpReplace($ChromePath, ".*\\", "") <> "chrome.exe" Then
-		FileMove($ChromeDir & "\chrome.exe", $ChromePath, 1)
-	EndIf
-	Local $chromedll = $ChromeDir & "\chrome.dll"
-	$ChromeFileVersion = FileGetVersion($chromedll, "FileVersion")
-	$ChromeLastChange = GetChromeLastChange($chromedll)
-	If IsHWnd($hSettings) Then
-		GUICtrlSetData($hCurrentVer, $ChromeFileVersion & "  " & $ChromeLastChange)
-	EndIf
-
-	$LangUpdatedTo = lang("Update", "UpdatedTo", "Google Chrome 浏览器已更新至 %s %s !")
-	MsgBox(64, "MyChrome", StringFormat($LangUpdatedTo, $ChromeFileVersion, $ChromeLastChange), 0, $hSettings)
-	DirRemove($ChromeDir & "\~updated", 1)
-	Return $ChromeFileVersion ; 返回版本号
-EndFunc   ;==>ApplyUpdate
+	If Not $version Then Return 0
+	$ChromeFileVersion = $version
+	$ChromeLastChange = GetChromeLastChange($ChromeDir & "\chrome.dll")
+	If IsHWnd($hSettings) Then GUICtrlSetData($hCurrentVer, $version & "  " & $ChromeLastChange)
+	Local $updated = lang("Update", "UpdatedTo", "Google Chrome 浏览器已更新至 %s %s !")
+	MsgBox(64, "MyChrome", StringFormat($updated, $version, $ChromeLastChange), 0, $hSettings)
+	Return $version
+EndFunc
 
 Func TrayTipProgress()
 	$TrayTipProgress = 1
@@ -3236,11 +3232,13 @@ Func EndUpdate()
 		_KillThread($iThreadPid)
 	EndIf
 
-	If Not ChromeIsUpdating($ChromeDir) Then
+	If $downloadLock Then
 		Local $TempDir = $ChromeDir & "\~update"
-		If FileExists($TempDir) Then
+		If Not ChromeIsUpdating($ChromeDir) And FileExists($TempDir) Then
 			DirRemove($TempDir, 1)
 		EndIf
+		UnlockDirectory($downloadLock)
+		$downloadLock = 0
 	EndIf
 
 	If IsHWnd($hSettings) Then

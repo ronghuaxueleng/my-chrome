@@ -21,13 +21,17 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 ## 最近更新
+ **v3.8.2**
+
+ 启动器通过 HTTPS 读取本仓库的发布清单，校验压缩包的 SHA-256 后再安装。浏览器更新失败时会恢复旧文件，保留待更新包供下次重试。升级 3.8.1 时，请先退出 MyChrome，手动解压新版并替换原目录中的 MyChrome.exe。
+
  **2017.03.12 v3.8.1**
 修正 Stable/Beta/Dev/Canary 分支的更新问题
 
 [更新历史](https://github.com/cnjackchen/my-chrome/wiki/History)
 
 ## 下载
-https://github.com/cnjackchen/my-chrome/tree/master/release
+[32 位启动器](release/MyChrome_v3.8.2.7z) · [64 位启动器](release/MyChrome_v3.8.2_x64.7z)
  
 32位系统只能用32位的MyChrome/Chrome；64位系统可用任意选择使用32/64位的MyChrome/Chrome。
 
@@ -42,6 +46,12 @@ https://github.com/cnjackchen/my-chrome/tree/master/release
  2. 运行 `MyChrome.exe` 显示设置界面，如有必要修改设置。
  3. 点击 `确定`... 就这么简单!
  4. 以后如果要调用设置界面，双击`MyChrome.vbs`。
+
+### 更换电脑或 Windows 账户
+
+首次在新环境打开已有配置时，先关闭正在使用原目录的 Chrome，再按提示建立当前账户的副本。副本默认位于原目录旁，原数据位于盘符或共享根目录时存入本机的 MyChrome 配置目录。此后在同一环境会重复使用该副本。两个目录各自保存后续改动，第一次复制需要额外磁盘空间。旧版配置只记录了电脑，同一台电脑升级时，确认仍是原 Windows 账户即可继续沿用原目录。
+
+书签和历史记录随副本带过去。曾开启密码同步的用户可以在新环境登录同一 Google 账户恢复密码。仅保存在本机的密码可在原电脑通过 Chrome 密码管理器导出，再在新电脑导入，完成后请删除明文 CSV。网站 Cookie 受 Windows 和 Chrome 的加密保护，访问网站时可能需要重新登录。
 
 ## 问题反馈
  1. [Issues](https://github.com/cnjackchen/my-chrome/issues)

@@ -1,12 +1,8 @@
-﻿
-latest=3.8.1
-url=http://code.taobao.org/svn/mychrome/trunk/release/MyChrome_v3.8.1.7z
-url_x64=http://code.taobao.org/svn/mychrome/trunk/release/MyChrome_v3.8.1_x64.7z
-update=1. 修正近期 Stable/Beta/Dev 无法更新的问题。\n2. 去掉查找Google IP功能，要从google更新浏览器请自备FQ工具，或者选择从sina更新。
-update_zh-TW=修正近期 Stable/Beta/Dev 无法更新的問題。
-update_en-US=Fixed update problems of Stable/Beta/Dev channel.
-
-inet_latest=3.7.3
-inet_url=http://code.taobao.org/svn/mychrome/trunk/release/inet_v3.7.3.7z
-inet_url_x64=http://code.taobao.org/svn/mychrome/trunk/release/inet_v3.7.3.7z
-inet_update=Changed some DNS。
+﻿latest=3.8.2
+url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.2.7z
+url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.2_x64.7z
+sha256=340EFA3E4561E1A2127F68F6DC8BB077AC312DF83DC726F04DD2E6AC73FC366E
+sha256_x64=0794853CFE49AC8BADC9B4CC061735983E1F017F8E7234AA6D760DFC1CAF8545
+update=启动器通过 HTTPS 和 SHA-256 校验更新包。浏览器更新失败可回滚重试。更换电脑或 Windows 账户时，可创建独立的用户数据副本。
+update_zh-TW=啟動器透過 HTTPS 與 SHA-256 驗證更新套件。瀏覽器更新失敗可復原並重試。更換電腦或 Windows 帳戶時，可建立獨立的使用者資料副本。
+update_en-US=Launcher updates use HTTPS and SHA-256. Browser updates can roll back and retry. A separate profile copy is available when changing PC or Windows account.
