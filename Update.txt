@@ -1,8 +1,8 @@
-﻿latest=3.8.2
-url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.2.7z
-url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.2_x64.7z
-sha256=340EFA3E4561E1A2127F68F6DC8BB077AC312DF83DC726F04DD2E6AC73FC366E
-sha256_x64=0794853CFE49AC8BADC9B4CC061735983E1F017F8E7234AA6D760DFC1CAF8545
-update=启动器通过 HTTPS 和 SHA-256 校验更新包。浏览器更新失败可回滚重试。更换电脑或 Windows 账户时，可创建独立的用户数据副本。
-update_zh-TW=啟動器透過 HTTPS 與 SHA-256 驗證更新套件。瀏覽器更新失敗可復原並重試。更換電腦或 Windows 帳戶時，可建立獨立的使用者資料副本。
-update_en-US=Launcher updates use HTTPS and SHA-256. Browser updates can roll back and retry. A separate profile copy is available when changing PC or Windows account.
+﻿latest=3.8.3
+url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.3.7z
+url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.3_x64.7z
+sha256=9BE96249A7EF926CDA721B1C41485DA2341039436BACEC049C06083E870583C3
+sha256_x64=AEDF8C29C07D519825DF2FD974953360706C4545D6A0B93503ED44AFB2D30D13
+update=设置中新增坚果云选项卡，可通过 WebDAV 手动备份已保存的启动器 INI 配置。
+update_zh-TW=設定中新增堅果雲分頁，可透過 WebDAV 手動備份已儲存的啟動器 INI 設定。
+update_en-US=The new Nutstore tab backs up the saved launcher INI file to a cloud folder using WebDAV.

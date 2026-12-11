@@ -21,6 +21,10 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 ## 最近更新
+ **v3.8.3**
+
+ 可在设置的“坚果云”选项卡中手动备份启动器配置。
+
  **v3.8.2**
 
  启动器通过 HTTPS 读取本仓库的发布清单，校验压缩包的 SHA-256 后再安装。浏览器更新失败时会恢复旧文件，保留待更新包供下次重试。升级 3.8.1 时，请先退出 MyChrome，手动解压新版并替换原目录中的 MyChrome.exe。
@@ -31,7 +35,7 @@ GNU General Public License for more details.
 [更新历史](https://github.com/cnjackchen/my-chrome/wiki/History)
 
 ## 下载
-[32 位启动器](release/MyChrome_v3.8.2.7z) · [64 位启动器](release/MyChrome_v3.8.2_x64.7z)
+[32 位启动器](release/MyChrome_v3.8.3.7z) · [64 位启动器](release/MyChrome_v3.8.3_x64.7z)
  
 32位系统只能用32位的MyChrome/Chrome；64位系统可用任意选择使用32/64位的MyChrome/Chrome。
 
@@ -46,6 +50,14 @@ GNU General Public License for more details.
  2. 运行 `MyChrome.exe` 显示设置界面，如有必要修改设置。
  3. 点击 `确定`... 就这么简单!
  4. 以后如果要调用设置界面，双击`MyChrome.vbs`。
+
+### 将启动器配置备份到坚果云
+
+1. 登录坚果云网页版，在“账户信息 → 安全选项 → 第三方应用管理”中为 MyChrome 生成应用密码。[坚果云官方说明](https://help.jianguoyun.com/?p=2064)
+2. 双击启动器目录中的 MyChrome.vbs 打开设置。若刚修改过配置，先点“应用”，再切换到“坚果云”。
+3. 填写坚果云账号、应用密码和已有的云端文件夹，点击“上传到坚果云”。默认备份到“我的坚果云/MyChrome.ini”，再次上传会覆盖同名文件。应用密码仅用于当前设置窗口，上传成功后会清空。
+
+备份内容是启动器同目录的 INI 文件。若改过启动器的文件名，配置和云端备份也会使用相应的名称。
 
 ### 更换电脑或 Windows 账户
 

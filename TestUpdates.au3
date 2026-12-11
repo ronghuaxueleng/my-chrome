@@ -1,18 +1,32 @@
 #include "LauncherUpdate.au3"
 #include "PortableProfile.au3"
+#include "Nutstore.au3"
 
 Global $root = _TempFile(@TempDir, "MyChrome-test-")
 Assert(DirCreate($root), "create temporary directory")
 TestRelease()
 TestBrowser()
 TestProfile()
+TestNutstore()
 Assert(DirRemove($root, 1), "clean temporary directory")
-ConsoleWrite("PASS: launcher integrity, browser rollback/retry, profile isolation" & @CRLF)
+ConsoleWrite("PASS: launcher integrity, browser rollback/retry, profile isolation, Nutstore configuration backup" & @CRLF)
 
 Func Assert($ok, $label)
 	If $ok Then Return
 	ConsoleWrite("FAIL: " & $label & " (" & $root & ")" & @CRLF)
 	Exit 1
+EndFunc
+
+Func TestNutstore()
+	Local $folder = ChrW(0x4E91) & "\My Files #100%/"
+	Assert(NutstoreConfigPath($folder, "Custom+.ini") == "/dav/%E4%BA%91/My%20Files%20%23100%25/Custom%2B.ini", "WebDAV UTF-8 path and custom launcher name")
+	Assert(NutstoreConfigPath("/backups/", "MyChrome.ini") == "/dav/backups/MyChrome.ini", "cloud folder separators")
+	Assert(NutstoreConfigPath("backups/../other", "MyChrome.ini") = "", "reject relative traversal in the cloud folder")
+	Assert(NutstoreConfigPath("https://other.example/path", "MyChrome.ini") = "", "expect a folder instead of a URL")
+	Local $emptyFile = $root & "\empty.ini", $handle = FileOpen($emptyFile, $FO_OVERWRITE)
+	FileClose($handle)
+	Assert(NutstorePutFile(0, $emptyFile, "", "") = $NutstoreFileError, "empty configuration does not replace a backup")
+	Assert(NutstorePutFile(0, $root & "\missing.ini", "", "") = $NutstoreFileError, "missing configuration")
 EndFunc
 
 Func TestRelease()

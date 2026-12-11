@@ -4,15 +4,15 @@
 #AutoIt3Wrapper_Compile_Both=y
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_Res_Description=Google Chrome Portable
-#AutoIt3Wrapper_Res_Fileversion=3.8.2.0
+#AutoIt3Wrapper_Res_Fileversion=3.8.3.0
 #AutoIt3Wrapper_Res_LegalCopyright=甲壳虫<jdchenjian@gmail.com>
 #AutoIt3Wrapper_Res_Language=1033
 #AutoIt3Wrapper_AU3Check_Parameters=-q
 #AutoIt3Wrapper_Run_Au3Stripper=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
-#pragma compile(FileVersion, 3.8.2.0)
-#pragma compile(ProductVersion, 3.8.2)
+#pragma compile(FileVersion, 3.8.3.0)
+#pragma compile(ProductVersion, 3.8.3)
 #pragma compile(FileDescription, Google Chrome Portable)
 #pragma compile(LegalCopyright, 甲壳虫<jdchenjian@gmail.com>)
 
@@ -37,7 +37,7 @@
 #include "AppMute.au3"
 
 Global $WinVersion = _WinAPI_GetVersion()
-Global Const $AppVersion = "3.8.2" ; MyChrome version
+Global Const $AppVersion = "3.8.3" ; MyChrome version
 Global $AppName = StringRegExpReplace(@ScriptName, "\.[^.]*$", "")
 Global $inifile = @ScriptDir & "\" & $AppName & ".ini"
 Global $Language = IniRead($inifile, "Settings", "Language", "Auto")
@@ -50,6 +50,7 @@ Global $UserAgent = "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 Chrome/56.0
 #include "UpdateFiles.au3"
 #include "PortableProfile.au3"
 #include "LauncherUpdate.au3"
+#include "Nutstore.au3"
 
 Opt("TrayAutoPause", 0)
 Opt("TrayMenuMode", 3) ; Default tray menu items (Script Paused/Exit) will not be shown.
@@ -74,6 +75,7 @@ Global $CancelAppUpdate
 
 Global $hSettings, $SettingsOK
 Global $hSettingsOK, $hSettingsApply, $hStausbar
+Global $hNutstoreAccount, $hNutstorePassword, $hNutstoreFolder, $hNutstoreUpload, $hNutstoreResult
 Global $hChromePath, $hGetChromePath, $hChromeSource, $hCheckUpdate
 Global $hChannel, $hx86, $hUpdateInterval, $hLatestChromeVer, $hCurrentVer, $hUserDataDir, $hCopyData, $hUrlList
 Global $hAppUpdate, $hCacheDir, $hSelectCacheDir, $hCacheSize
@@ -1546,6 +1548,22 @@ Func Settings()
 		GUICtrlSetState($hKeepLastTab, $GUI_CHECKED)
 	EndIf
 
+	GUICtrlCreateTabItem(lang("Nutstore", "Tab", "坚果云"))
+	GUICtrlCreateLabel(StringFormat(lang("Nutstore", "Description", "上传已保存的 %s，同名云端文件会被覆盖。若刚修改了设置，请先点“应用”。"), $AppName & ".ini"), 20, 80, 455, 44, $SS_NOPREFIX)
+	GUICtrlCreateLabel(lang("Nutstore", "Account", "坚果云账号"), 20, 140, 126, 20)
+	$hNutstoreAccount = GUICtrlCreateInput("", 150, 136, 320, 24)
+	GUICtrlCreateLabel(lang("Nutstore", "Password", "应用密码"), 20, 176, 126, 20)
+	$hNutstorePassword = GUICtrlCreateInput("", 150, 172, 320, 24, BitOR($ES_PASSWORD, $ES_AUTOHSCROLL))
+	GUICtrlCreateLabel(lang("Nutstore", "PasswordHelp", "如何获取应用密码"), 150, 202, 320, 20)
+	GUICtrlSetColor(-1, 0x0000FF)
+	GUICtrlSetCursor(-1, 0)
+	GUICtrlSetOnEvent(-1, "GUI_NutstoreHelp")
+	GUICtrlCreateLabel(lang("Nutstore", "Folder", "已有云端文件夹"), 20, 246, 126, 20)
+	$hNutstoreFolder = GUICtrlCreateInput("我的坚果云", 150, 242, 320, 24)
+	$hNutstoreUpload = GUICtrlCreateButton(lang("Nutstore", "Upload", "上传到坚果云"), 150, 286, 180, 28)
+	GUICtrlSetOnEvent(-1, "GUI_UploadNutstore")
+	$hNutstoreResult = GUICtrlCreateLabel("", 20, 334, 450, 80, $SS_NOPREFIX)
+
 	GUICtrlCreateTabItem("")
 	$hSettingsOK = GUICtrlCreateButton(lang("GUI", "OK", '确定'), 260, 480, 70, 20)
 	GUICtrlSetOnEvent(-1, "GUI_SettingsOK")
@@ -1575,6 +1593,50 @@ Func Settings()
 	$dicKeys = ""
 	$hSettings = "" ; free the handle
 EndFunc   ;==>Settings
+
+Func GUI_NutstoreHelp()
+	ShellExecute("https://help.jianguoyun.com/?p=2064")
+EndFunc
+
+Func GUI_UploadNutstore()
+	Local $account = StringStripWS(GUICtrlRead($hNutstoreAccount), 3), $password = GUICtrlRead($hNutstorePassword)
+	If $account = "" Or $password = "" Then
+		GUICtrlSetData($hNutstoreResult, lang("Nutstore", "Credentials", "请输入坚果云账号和应用密码。"))
+		Return
+	EndIf
+	Local $fileName = $AppName & ".ini", $folder = GUICtrlRead($hNutstoreFolder)
+	Local $path = NutstoreConfigPath($folder, $fileName)
+	If $path = "" Then
+		GUICtrlSetData($hNutstoreResult, lang("Nutstore", "InvalidFolder", "请输入坚果云中的文件夹路径，例如 我的坚果云/备份。"))
+		Return
+	EndIf
+	GUICtrlSetState($hNutstoreUpload, $GUI_DISABLE)
+	GUICtrlSetData($hNutstoreResult, lang("Nutstore", "Uploading", "正在上传配置…"))
+	_WinAPI_UpdateWindow(GUICtrlGetHandle($hNutstoreResult))
+	Local $server = $ProxySever, $port = $ProxyPort, $proxy = ""
+	If $ProxyType = "SYSTEM" Then GetIEProxy($server, $port, "https://" & $NutstoreHost & $path)
+	If $ProxyType <> "DIRECT" And $server <> "" Then $proxy = $server & ":" & $port
+	Local $status = UploadNutstoreConfig($inifile, $path, $account, $password, $proxy), $message
+	Switch $status
+		Case 200, 201, 204
+			GUICtrlSetData($hNutstorePassword, "")
+			$message = StringFormat(lang("Nutstore", "Uploaded", "已将 %s 上传到云端文件夹 %s。"), $fileName, $folder)
+		Case $NutstoreFileError
+			$message = StringFormat(lang("Nutstore", "ReadFailed", "无法读取 %s，或文件为空。请先保存设置。"), $fileName)
+		Case 0
+			$message = lang("Nutstore", "NetworkError", "无法完成上传，请检查网络和代理设置后重试。")
+		Case 401
+			$message = lang("Nutstore", "AuthFailed", "认证失败（HTTP 401）。请核对账号和坚果云生成的应用密码。")
+		Case 403
+			$message = lang("Nutstore", "Forbidden", "坚果云拒绝写入（HTTP 403）。请选择有写入权限的文件夹。")
+		Case 404, 409
+			$message = StringFormat(lang("Nutstore", "MissingFolder", "请检查云端文件夹是否存在（HTTP %d）。"), $status)
+		Case Else
+			$message = StringFormat(lang("Nutstore", "HttpError", "上传未完成，坚果云返回 HTTP %d。"), $status)
+	EndSwitch
+	GUICtrlSetData($hNutstoreResult, $message)
+	GUICtrlSetState($hNutstoreUpload, $GUI_ENABLE)
+EndFunc
 
 Func Gui_EventMouseClick()
 	If GUICtrlRead($hBosskeyM) = $GUI_CHECKED Then
