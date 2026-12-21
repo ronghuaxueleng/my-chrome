@@ -4,15 +4,15 @@
 #AutoIt3Wrapper_Compile_Both=y
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_Res_Description=Google Chrome Portable
-#AutoIt3Wrapper_Res_Fileversion=3.8.6.0
+#AutoIt3Wrapper_Res_Fileversion=3.8.7.0
 #AutoIt3Wrapper_Res_LegalCopyright=甲壳虫（原作者） / ronghuaxueleng（维护者）
 #AutoIt3Wrapper_Res_Language=1033
 #AutoIt3Wrapper_AU3Check_Parameters=-q
 #AutoIt3Wrapper_Run_Au3Stripper=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
-#pragma compile(FileVersion, 3.8.6.0)
-#pragma compile(ProductVersion, 3.8.6)
+#pragma compile(FileVersion, 3.8.7.0)
+#pragma compile(ProductVersion, 3.8.7)
 #pragma compile(FileDescription, Google Chrome Portable)
 #pragma compile(LegalCopyright, 甲壳虫（原作者） / ronghuaxueleng（维护者）)
 
@@ -38,7 +38,7 @@
 #include "ChromeChannels.au3"
 
 Global $WinVersion = _WinAPI_GetVersion()
-Global Const $AppVersion = "3.8.6" ; MyChrome version
+Global Const $AppVersion = "3.8.7" ; MyChrome version
 Global $AppName = StringRegExpReplace(@ScriptName, "\.[^.]*$", "")
 Global $inifile = @ScriptDir & "\" & $AppName & ".ini"
 Global $Language = IniRead($inifile, "Settings", "Language", "Auto")
@@ -62,7 +62,7 @@ Opt("WinTitleMatchMode", 4)
 Global $FirstRun = 0, $ChromePath, $ChromeDir, $ChromeExe, $UserDataDir, $Params
 Global $CacheDir, $CacheSize, $PortableParam
 Global Const $ChromeSource = "Google"
-Global $LastCheckUpdate, $UpdateInterval, $Channel, $IsUpdating = 0, $x86 = 0
+Global $LastCheckUpdate, $UpdateInterval, $Channel, $TargetVersion, $IsUpdating = 0, $x86 = 0
 Global $AppUpdate, $AppUpdateLastCheck
 Global $RunInBackground, $ExApp, $ExAppAutoExit, $ExApp2, $AppPID_Browser, $ExAppPID
 Global $TaskBarDir = @AppDataDir & "\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
@@ -78,7 +78,8 @@ Global $hSettings, $SettingsOK
 Global $hSettingsOK, $hSettingsApply, $hStausbar
 Global $hNutstoreAccount, $hNutstorePassword, $hNutstoreFolder, $hNutstoreUpload, $hNutstoreResult
 Global $NutstoreSavedAccount = ""
-Global $hChromePath, $hGetChromePath, $hChromeSource, $hCheckUpdate
+Global $hChromePath, $hGetChromePath, $hChromeSource, $hCheckUpdate, $hTargetVersion, $hLatestLabel
+Global $LangLatest = lang("GUI", "Latest", "最新")
 Global $hChannel, $hx86, $hUpdateInterval, $hLatestChromeVer, $hCurrentVer, $hUserDataDir, $hCopyData, $hUrlList
 Global $hAppUpdate, $hCacheDir, $hSelectCacheDir, $hCacheSize
 Global $hParams, $hDownloadThreads, $hProxyType, $hProxySever, $hProxyPort
@@ -181,6 +182,7 @@ $UserDataDir = IniRead($inifile, "Settings", "UserDataDir", ".\User Data")
 $CacheDir = IniRead($inifile, "Settings", "CacheDir", "")
 $CacheSize = IniRead($inifile, "Settings", "CacheSize", 0) * 1
 $Channel = IniRead($inifile, "Settings", "Channel", "Stable")
+$TargetVersion = StringStripWS(IniRead($inifile, "Settings", "TargetVersion", ""), 3)
 $x86 = IniRead($inifile, "Settings", "x86", 0) * 1
 $LastCheckUpdate = IniRead($inifile, "Settings", "LastCheckUpdate", "2016/05/01 00:00:00")
 $UpdateInterval = IniRead($inifile, "Settings", "UpdateInterval", 24) * 1
@@ -215,12 +217,14 @@ Opt("ExpandEnvStrings", 1)
 EnvSet("APP", @ScriptDir)
 ; Show settings GUI if The first cmdline parameter is "-set"，
 ; or first run, Chrome.exe or userdata not exists
-If ($cmdline[0] = 1 And $cmdline[1] = "-set") Or $FirstRun Or (Not FileExists($ChromePath) And Not ChromeUpdatePending($ChromePath)) Or Not FileExists($UserDataDir) Then
+Local $startupPath = ChromeVersionPath($ChromePath, $Channel, $x86, $TargetVersion)
+If ($cmdline[0] = 1 And $cmdline[1] = "-set") Or $FirstRun Or Not ChromeReady($startupPath, $TargetVersion) Or Not FileExists($UserDataDir) Then
 	CreateSettingsShortcut(@ScriptDir & "\" & $AppName & ".vbs")
 	Settings()
 EndIf
 
-$ChromePath = FullPath($ChromePath)
+$ChromePath = FullPath(ChromeVersionPath($ChromePath, $Channel, $x86, $TargetVersion))
+If Not $ChromePath Then Exit 1
 SplitPath($ChromePath, $ChromeDir, $ChromeExe)
 $UserDataDir = FullPath($UserDataDir)
 
@@ -230,6 +234,10 @@ If IsAdmin() And $cmdline[0] = 1 And $cmdline[1] = "-SetDefaultGlobal" Then
 EndIf
 
 If Not CheckEnv($UserDataDir) Then Exit 1
+If OtherChromeUsesProfile($UserDataDir, $ChromePath) Then
+	MsgBox(48, "MyChrome", lang("Update", "ProfileInUse", "另一个版本的 Chrome 正在使用此数据目录。请先退出 Chrome 再切换版本。"))
+	Exit 1
+EndIf
 
 ;~ write file "First Run" to prevent chrome from generating shortcut on desktop
 If Not FileExists($ChromeDir & "\First Run") Then FileWrite($ChromeDir & "\First Run", "")
@@ -264,6 +272,12 @@ If Not AppIsRunning($ChromePath) And ChromeUpdatePending($ChromePath) Then
 		UnlockDirectory($launchLock)
 		Exit 1
 	EndIf
+EndIf
+
+If $TargetVersion <> "" And Not ChromeVersionMatches(ChromePayloadVersion($ChromeDir, $ChromeExe), $TargetVersion) Then
+	UnlockDirectory($launchLock)
+	MsgBox(48, "MyChrome", lang("Update", "VersionMismatch", "程序文件与指定版本不符，请在设置中重新安装。"))
+	Exit 1
 EndIf
 
 ; start chrome
@@ -350,9 +364,8 @@ EndIf
 If $Bosskey Then
 	HotKeySet($Bosskey, "Bosskey")
 EndIf
-If $BosskeyM Or $KeepLastTab Or $MouseClick2CloseTab Or $Mouse2SwitchTab Then
-	HookMouse()
-EndIf
+Local $useMouse = $BosskeyM Or $KeepLastTab Or $MouseClick2CloseTab Or $Mouse2SwitchTab
+If $useMouse And $hWnd_Browser Then HookMouse()
 If $Bosskey Or $BosskeyM Then
 	OnAutoItExitRegister("ResumeWindows")
 EndIf
@@ -367,8 +380,9 @@ While 1
 
 	If $hWnd_Browser Then
 		$AppIsRunning = WinExists($hWnd_Browser)
-	Else ; ProcessExists() is resource consuming than WinExists()
+	Else
 		$AppIsRunning = ProcessExists($AppPID_Browser)
+		If $AppIsRunning Then $hWnd_Browser = GethWndbyPID($AppPID_Browser, "Chrome", "\S+")
 	EndIf
 
 	If Not $AppIsRunning Then
@@ -380,6 +394,8 @@ While 1
 		$AppIsRunning = 1
 		$hWnd_Browser = GethWndbyPID($AppPID_Browser, "Chrome", "\S+")
 	EndIf
+
+	If $useMouse And $hWnd_Browser And Not $hHookDll Then HookMouse()
 
 	If $TaskBarLastChange Then
 		CheckPinnedPrograms($ChromePath)
@@ -530,6 +546,9 @@ EndFunc   ;==>PassMouseEvent
 
 Func HookMouse()
 	Local $hookdll, $iPID = 0
+	; A zero thread ID would install a desktop-wide mouse hook during a slow startup.
+	Local $iThread = _WinAPI_GetWindowThreadProcessId($hWnd_Browser, $iPID)
+	If Not $iThread Or $iPID <> $AppPID_Browser Then Return
 	If @AutoItX64 Then
 		$hookdll = $ChromeDir & "\hook64.dll"
 		FileInstall("hook64.dll", $hookdll, 1)
@@ -545,8 +564,6 @@ Func HookMouse()
 	$hHookLib = _WinAPI_LoadLibrary($hookdll)
 	$mouseHOOKproc = _WinAPI_GetProcAddress($hHookLib, "MouseProc")
 	If Not $mouseHOOKproc Then Return
-	$iThread = _WinAPI_GetWindowThreadProcessId($hWnd_Browser, $iPID)
-	;If Not $iThread Then Return
 	$hMouseHook = _WinAPI_SetWindowsHookEx($WH_MOUSE, $mouseHOOKproc, $hHookLib, $iThread)
 
 	Local $events = "|" & $BosskeyM & "|" & $MouseClick2CloseTab
@@ -880,6 +897,16 @@ Func GetChromeLastChange($path)
 	Return ""
 EndFunc   ;==>GetChromeLastChange
 
+; Chrome otherwise forwards a launch to the browser that already owns this profile.
+Func OtherChromeUsesProfile($dataDir, $path)
+	Local $window = DllCall("user32.dll", "hwnd", "FindWindowExW", "hwnd", -3, "hwnd", 0, "wstr", "Chrome_MessageWindow", "wstr", $dataDir)
+	If @error Or Not $window[0] Then Return False
+	Local $pid
+	If Not _WinAPI_GetWindowThreadProcessId($window[0], $pid) Then Return False
+	Local $owner = GetProcPath($pid)
+	Return $owner <> "" And $owner <> _WinAPI_GetFullPathName($path)
+EndFunc
+
 Func CheckEnv(ByRef $dataDir)
 	Local $environment = ProfileEnvironment($EnvID)
 	Local $path = "", $needsCopy = False, $cancelled = False
@@ -935,7 +962,7 @@ Func UpdateCheck()
 		CheckAppUpdate()
 	EndIf
 	; check chrome update
-	If $UpdateInterval >= 0 Then
+	If $TargetVersion = "" And $UpdateInterval >= 0 Then
 		If $UpdateInterval = 0 Then
 			If $FirstUpdateCheck Then
 				$updated = UpdateChrome($ChromePath, $Channel)
@@ -1269,9 +1296,6 @@ Func Settings()
 			$UpdateInterval = $LangIntvOnStartup
 	EndSwitch
 
-	$ChromeFileVersion = FileGetVersion($ChromeDir & "\chrome.dll", "FileVersion")
-	$ChromeLastChange = GetChromeLastChange($ChromeDir & "\chrome.dll")
-
 	Opt("ExpandEnvStrings", 0)
 	$hSettings = GUICreate(lang("GUI", "Title", 'MyChrome - 打造自己的 Google Chrome 便携版'), 500, 530)
 	GUISetOnEvent($GUI_EVENT_CLOSE, "ExitApp")
@@ -1286,7 +1310,7 @@ Func Settings()
 	GUICtrlCreateTab(5, 35, 492, 430)
 	GUICtrlCreateTabItem(lang("GUI", "TabGeneral", '常规'))
 
-	GUICtrlCreateGroup(lang("GUI", "GroupChromeApp", 'Google Chrome 程序文件'), 10, 80, 480, 190)
+	GUICtrlCreateGroup(lang("GUI", "GroupChromeApp", 'Google Chrome 程序文件'), 10, 80, 480, 207)
 	GUICtrlCreateLabel(lang("GUI", "ChromePath", 'Chrome 路径：'), 20, 110, 120, 20)
 	$hChromePath = GUICtrlCreateEdit($ChromePath, 130, 106, 290, 20, $ES_AUTOHSCROLL)
 
@@ -1319,16 +1343,20 @@ Func Settings()
 	$hCheckUpdate = GUICtrlCreateButton(lang("GUI", "UpdateNow", '立即更新'), 360, 170, 120, 24)
 	GUICtrlSetOnEvent(-1, "GUI_Start_End_ChromeUpdate")
 
-	GUICtrlCreateLabel(lang("GUI", "LatestVersion", '最新版本：'), 280, 204, 100, 20)
-	$hLatestChromeVer = GUICtrlCreateLabel("", 380, 204, 110, 40)
+	$hLatestLabel = GUICtrlCreateLabel("", 280, 204, 100, 20)
+	$hLatestChromeVer = GUICtrlCreateLabel("", 380, 204, 110, 20)
 	GUICtrlSetTip(-1, lang("GUI", "ClickToViewUrl", '点击查看下载地址'))
 	GUICtrlSetCursor(-1, 0)
 	GUICtrlSetColor(-1, 0x0000FF)
 	GUICtrlSetOnEvent(-1, "GUI_ShowUrl")
 
 	GUICtrlCreateLabel(lang("GUI", "CurrentVersion", '当前版本：'), 280, 235, 100, 20)
-	$hCurrentVer = GUICtrlCreateLabel("", 380, 235, 110, 40)
-	GUICtrlSetData(-1, $ChromeFileVersion & "  " & $ChromeLastChange)
+	$hCurrentVer = GUICtrlCreateLabel("", 380, 235, 110, 20)
+
+	GUICtrlCreateLabel(lang("GUI", "TargetVersion", "指定版本："), 20, 263, 110, 20)
+	$hTargetVersion = GUICtrlCreateCombo("", 130, 258, 130, 22, BitOR($CBS_DROPDOWN, $CBS_AUTOHSCROLL, $WS_VSCROLL))
+	GUICtrlSetTip(-1, lang("GUI", "TargetTip", "指定版本时暂停自动更新。清空或选择“最新”恢复原设置。"))
+	GUICtrlCreateLabel(lang("GUI", "TargetExample", "可填 158 或完整版本号，共用用户数据"), 275, 263, 215, 20)
 
 	GUICtrlCreateGroup(lang("GUI", "ChromeUserData", 'Google Chrome 用户数据文件'), 10, 290, 480, 80)
 	GUICtrlCreateLabel(lang("GUI", "UserDataDir", '用户数据文件夹：'), 20, 320, 110, 20)
@@ -1579,11 +1607,13 @@ Func Settings()
 		GUICtrlSetState($hCopyData, $GUI_CHECKED)
 	EndIf
 
+	GUI_LoadVersionChoices()
 	GUISetState(@SW_SHOW)
 	GUI_ShowLatestChromeVer()
 
 	While Not $SettingsOK
 		Sleep(100)
+		If Not $IsUpdating And Not $SettingsOK And GUI_ReadTarget() <> $TargetVersion Then GUI_ShowLatestChromeVer(True)
 	WEnd
 	GUIDelete($hSettings)
 	DllCallbackFree($hFuncHotkey)
@@ -1822,11 +1852,13 @@ Func GUI_SetProxy()
 EndFunc   ;==>GUI_SetProxy
 
 Func GUI_Eventx86()
+	$TargetVersion = GUI_ReadTarget()
 	If GUICtrlRead($hx86) = $GUI_CHECKED Then
 		$x86 = 1
 	Else
 		$x86 = 0
 	EndIf
+	GUI_LoadVersionChoices()
 	GUI_ShowLatestChromeVer()
 EndFunc   ;==>GUI_Eventx86
 
@@ -1865,12 +1897,10 @@ Func GUI_GetChromePath()
 	$sChromePath = FileOpenDialog(lang("GUI", "ChooseChromeExe", '选择 Chrome 浏览器主程序（chrome.exe）'), @ScriptDir, _
 			"Executable files (*.exe)|All files (*.*)", 2, "chrome.exe", $hSettings)
 	If $sChromePath = "" Then Return
-	Local $chromedll = StringRegExpReplace($sChromePath, "[^\\]+$", "chrome.dll")
-	$ChromeFileVersion = FileGetVersion($chromedll, "FileVersion")
-	$ChromeLastChange = GetChromeLastChange($chromedll)
-	GUICtrlSetData($hCurrentVer, $ChromeFileVersion & "  " & $ChromeLastChange)
 	$ChromePath = RelativePath($sChromePath)
 	GUICtrlSetData($hChromePath, $ChromePath)
+	GUI_LoadVersionChoices()
+	GUI_ShowLatestChromeVer()
 EndFunc   ;==>GUI_GetChromePath
 
 Func GUI_GetUserDataDir()
@@ -1885,7 +1915,11 @@ EndFunc   ;==>GUI_GetUserDataDir
 
 ; copy chrome from system dir
 Func GUI_CopyChromeFromSystem()
-	$ChromePath = FullPath(GUICtrlRead($hChromePath))
+	If Not ChromeVersionMatches($DefaultChromeVer, $TargetVersion) Then
+		MsgBox(48, "MyChrome", lang("Update", "VersionMismatch", "程序文件与指定版本不符，请在设置中重新安装。"), 0, $hSettings)
+		Return
+	EndIf
+	$ChromePath = GUI_ChromePath()
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
 	Local $lock = LockDirectory($ChromeDir)
 	If Not $lock Then
@@ -1921,6 +1955,12 @@ EndFunc   ;==>GUI_SettingsOK
 Func GUI_SettingsApply()
 	Local $msg, $var
 	FileChangeDir(@ScriptDir)
+	If $IsUpdating Or Not GUI_ValidateTarget() Then Return SetError(1)
+	If $TargetVersion <> "" And Not ChromeReady(GUI_ChromePath(), $TargetVersion) Then
+		Local $prompt = lang("GUI", "InstallTarget", "尚未安装 %s。现在下载安装吗？安装完成后请再点“确定”或“应用”。")
+		If MsgBox(36, "MyChrome", StringFormat($prompt, $Channel & " " & $TargetVersion), 0, $hSettings) = 6 Then GUI_Start_End_ChromeUpdate()
+		Return SetError(1)
+	EndIf
 	Opt("ExpandEnvStrings", 0)
 	Local $account = StringStripWS(GUICtrlRead($hNutstoreAccount), 3)
 	Local $folder = StringStripWS(GUICtrlRead($hNutstoreFolder), 3)
@@ -2092,7 +2132,7 @@ Func GUI_SettingsApply()
 
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
 	Opt("ExpandEnvStrings", 1)
-	If Not FileExists($ChromePath) And Not ChromeUpdatePending($ChromePath) Then
+	If $TargetVersion = "" And Not ChromeReady($ChromePath, "") Then
 		$LangChromeNotExistsTips = lang("GUI", "ChromeNotExistsTips", _
 				'找不到 Chrome 程序文件，请重新设置或者从网络下载：\n%s\n\n需要从网络下载 Google Chrome 的最新版本吗？')
 		Local $msg = MsgBox(36, "MyChrome", StringFormat($LangChromeNotExistsTips, $ChromePath), 0, $hSettings)
@@ -2103,7 +2143,12 @@ Func GUI_SettingsApply()
 	EndIf
 	Opt("ExpandEnvStrings", 0)
 	IniWrite($inifile, "Settings", "ChromePath", $ChromePath)
+	Local $targetSaved = IniWrite($inifile, "Settings", "TargetVersion", $TargetVersion)
 	Opt("ExpandEnvStrings", 1)
+	If Not $targetSaved Then
+		MsgBox(48, "MyChrome", lang("GUI", "TargetSaveFailed", "无法保存指定版本，请检查配置文件写入权限。"), 0, $hSettings)
+		Return SetError(1)
+	EndIf
 
 	; user data dir
 	If Not FileExists($UserDataDir) Then
@@ -2137,15 +2182,17 @@ Func GUI_SettingsApply()
 		GUICtrlSetState($hCopyData, $GUI_UNCHECKED)
 	EndIf
 
-	If Not FileExists($ChromePath) And Not ChromeUpdatePending($ChromePath) Then
+	If $TargetVersion = "" And Not ChromeReady($ChromePath, "") Then
 		MsgBox(64, "MyChrome", lang("GUI", "WillDownloadChrome", '即将从网络下载 Google Chrome 的最新版本！'), 0, $hSettings)
 		GUI_Start_End_ChromeUpdate()
 	EndIf
 EndFunc   ;==>GUI_SettingsApply
 
 Func GUI_CheckChrome()
-	Global $Channel = GUICtrlRead($hChannel)
+	$TargetVersion = GUI_ReadTarget()
+	$Channel = GUICtrlRead($hChannel)
 	GUI_CheckChromeInSystem($Channel)
+	GUI_LoadVersionChoices()
 	GUI_ShowLatestChromeVer()
 EndFunc   ;==>GUI_CheckChrome
 
@@ -2225,15 +2272,80 @@ Func FindChromeVer($dir)
 	Return $version
 EndFunc   ;==>FindChromeVer
 
+Func GUI_LoadVersionChoices()
+	Local $choices = "|" & $LangLatest
+	Local $dir, $exe
+	SplitPath(FullPath(GUICtrlRead($hChromePath)), $dir, $exe)
+	Local $prefix = $Channel & "-" & ChromeTargetArch($x86) & "-"
+	Local $folders = _FileListToArray($dir & "\Versions", $prefix & "*", $FLTA_FOLDERS)
+	If IsArray($folders) Then
+		For $i = 1 To UBound($folders) - 1
+			Local $target = StringTrimLeft($folders[$i], StringLen($prefix))
+			If ValidChromeTarget($target) And FileExists($dir & "\Versions\" & $folders[$i] & "\" & $exe) Then $choices &= "|" & $target
+		Next
+	EndIf
+	; Suggest recent milestones relative to the installed browser, including when offline.
+	Local $major = Int(FileGetVersion($dir & "\" & $exe))
+	For $i = $major - 1 To $major - 5 Step -1
+		If $i < 1 Then ExitLoop
+		If Not StringInStr($choices & "|", "|" & $i & "|") Then $choices &= "|" & $i
+	Next
+	GUICtrlSetData($hTargetVersion, $choices)
+	_GUICtrlComboBox_SetEditText($hTargetVersion, ($TargetVersion = "" Or $Channel = "Chromium") ? $LangLatest : $TargetVersion)
+	GUICtrlSetState($hTargetVersion, $Channel = "Chromium" ? $GUI_DISABLE : $GUI_ENABLE)
+EndFunc
+
+Func GUI_ReadTarget()
+	If $Channel = "Chromium" Then Return ""
+	Local $text = StringStripWS(GUICtrlRead($hTargetVersion), 3)
+	If $text = $LangLatest Then Return ""
+	Return $text
+EndFunc
+
+Func GUI_ChromePath()
+	Return ChromeVersionPath(FullPath(GUICtrlRead($hChromePath)), $Channel, $x86, $TargetVersion)
+EndFunc
+
+Func GUI_ValidateTarget()
+	If GUI_ReadTarget() <> $TargetVersion Then GUI_ShowLatestChromeVer(True)
+	If StringStripWS(GUICtrlRead($hChromePath), 3) = "" Then
+		GUICtrlSetState($hChromePath, $GUI_FOCUS)
+		_GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "ChooseChromeExe", "请选择 Chrome 浏览器主程序（chrome.exe）"))
+		Return False
+	EndIf
+	If GUI_ChromePath() <> "" Then Return True
+	GUICtrlSetState($hTargetVersion, $GUI_FOCUS)
+	MsgBox(48, "MyChrome", lang("GUI", "InvalidTarget", "请输入主版本号或完整版本号，例如 158 或 158.0.8127.108。"), 0, $hSettings)
+	Return False
+EndFunc
+
+Func GUI_ShowChromeTarget()
+	Local $pinned = $TargetVersion <> ""
+	GUICtrlSetState($hUpdateInterval, $pinned ? $GUI_DISABLE : $GUI_ENABLE)
+	GUICtrlSetData($hCheckUpdate, $pinned ? lang("GUI", "InstallVersion", "安装指定版本") : lang("GUI", "UpdateNow", "立即更新"))
+	GUICtrlSetData($hLatestLabel, $pinned ? lang("GUI", "AvailableVersion", "可用版本：") : lang("GUI", "LatestVersion", "最新版本："))
+	Local $path = GUI_ChromePath(), $current = ""
+	If $path <> "" Then
+		Local $dll = StringRegExpReplace($path, "[^\\]+$", "chrome.dll")
+		$ChromeFileVersion = FileGetVersion($dll, "FileVersion")
+		$ChromeLastChange = GetChromeLastChange($dll)
+		If $ChromeFileVersion Then $current = $ChromeFileVersion & "  " & $ChromeLastChange
+	EndIf
+	If $pinned And $current = "" Then $current = lang("GUI", "NotInstalled", "未安装")
+	GUICtrlSetData($hCurrentVer, $current)
+	GUICtrlSetTip($hCurrentVer, $path)
+EndFunc
+
 Func StartChromeVersionCheck($channel)
 	$LatestChromeVer = ""
 	$LatestChromeUrls = ""
 	$LatestChromeHash = ""
 	_SetVar("DLInfo", "|||||")
 	_SetVar("ResponseTimer", _NowCalc())
-	Local $proxy = ""
+	; Worker arguments are positional, including the proxy before a requested version.
+	Local $proxy = "DIRECT"
 	If $ProxyType <> "DIRECT" And $ProxySever Then $proxy = "HTTP:" & $ProxySever & ":" & $ProxyPort
-	$iThreadPid = _StartThread(@ScriptFullPath, "get_latest_chrome_ver", $channel, $x86, $inifile, $proxy)
+	$iThreadPid = _StartThread(@ScriptFullPath, "get_latest_chrome_ver", $channel, $x86, $inifile, $proxy, $TargetVersion)
 EndFunc
 
 Func ChromeVersionCheckDone(ByRef $error)
@@ -2258,21 +2370,40 @@ Func ChromeVersionCheckDone(ByRef $error)
 EndFunc
 
 Func StopChromeVersionCheck()
+	AdlibUnRegister("GUI_QueryChromeVersion")
 	AdlibUnRegister("GUI_PollChromeVersion")
 	If $iThreadPid And ProcessExists($iThreadPid) Then ProcessClose($iThreadPid)
 	$iThreadPid = 0
 EndFunc
 
-Func GUI_ShowLatestChromeVer()
+Func GUI_ShowLatestChromeVer($typing = False)
 	If $IsUpdating Then Return
 	StopChromeVersionCheck()
 	GUI_ShowUrlExit()
 	$SelectedUrl = ""
+	$LatestChromeVer = ""
+	$LatestChromeUrls = ""
+	$LatestChromeHash = ""
+	$TargetVersion = GUI_ReadTarget()
 	GUICtrlSetData($hLatestChromeVer, "")
+	GUI_ShowChromeTarget()
+	If Not ValidChromeTarget($TargetVersion) Then
+		_GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "InvalidTarget", "请输入主版本号或完整版本号，例如 158 或 158.0.8127.108。"))
+		Return
+	EndIf
+	If $typing Then
+		AdlibRegister("GUI_QueryChromeVersion", 450)
+	Else
+		GUI_QueryChromeVersion()
+	EndIf
+EndFunc   ;==>GUI_ShowLatestChromeVer
+
+Func GUI_QueryChromeVersion()
+	AdlibUnRegister("GUI_QueryChromeVersion")
 	GUI_SetProxy()
 	StartChromeVersionCheck($Channel)
 	AdlibRegister("GUI_PollChromeVersion", 100)
-EndFunc   ;==>GUI_ShowLatestChromeVer
+EndFunc
 
 Func GUI_PollChromeVersion()
 	Local $error
@@ -2289,6 +2420,7 @@ EndFunc   ;==>OpenWebsite
 
 ;~ 显示下载地址
 Func GUI_ShowUrl()
+	If GUI_ReadTarget() <> $TargetVersion Then Return
 	If $LatestChromeUrls <> "" Then
 		GUI_ShowUrlExit()
 		$hUrlWindow = GUICreate("MyChrome", 500, 260, -1, -1, -1, -1, $hSettings)
@@ -2323,6 +2455,10 @@ Func GUI_DownloadUrl()
 EndFunc   ;==>GUI_DownloadUrl
 
 Func GUI_EventChromeSource()
+	If Not GUI_ValidateTarget() Then
+		_GUICtrlComboBox_SelectString($hChromeSource, $ChromeSource)
+		Return
+	EndIf
 	$LangChromeSourceSys = lang("GUI", "ChromeSourceSys", '从系统中提取')
 	$LangChromeSourceInstaller = lang("GUI", "ChromeSourceInstaller", '从离线安装包提取')
 
@@ -2339,8 +2475,7 @@ Func GUI_EventChromeSource()
 		Local $installer = FileOpenDialog(lang("GUI", "ChooseChromeInstaller", '选择离线安装文件（chrome_installer.exe）'), _
 				@ScriptDir, "Executable files (*.exe)", 1 + 2, "chrome_installer.exe", $hSettings)
 		If $installer <> "" Then
-			$ChromePath = GUICtrlRead($hChromePath)
-			$ChromePath = FullPath($ChromePath)
+			$ChromePath = GUI_ChromePath()
 			InstallChrome($installer)
 			EndUpdate()
 		EndIf
@@ -2363,10 +2498,14 @@ EndFunc   ;==>GUI_CheckThreadsNum
 ;~ start / stop update
 Func GUI_Start_End_ChromeUpdate()
 	If Not $IsUpdating Then
+		If Not GUI_ValidateTarget() Then Return
 		$IsUpdating = 1
 		StopChromeVersionCheck()
 		GUI_ShowUrlExit()
 		GUICtrlSetState($hChannel, $GUI_DISABLE)
+		GUICtrlSetState($hTargetVersion, $GUI_DISABLE)
+		GUICtrlSetState($hChromePath, $GUI_DISABLE)
+		GUICtrlSetState($hGetChromePath, $GUI_DISABLE)
 		GUICtrlSetState($hx86, $GUI_DISABLE)
 		GUICtrlSetState($hChromeSource, $GUI_DISABLE)
 		AdlibRegister("GUI_CheckChromeUpdate", 10)
@@ -2387,8 +2526,8 @@ EndFunc   ;==>GUI_SelectCacheDir
 ; update google chrome
 Func GUI_CheckChromeUpdate()
 	AdlibUnRegister("GUI_CheckChromeUpdate")
-	$ChromePath = GUICtrlRead($hChromePath)
 	$Channel = GUICtrlRead($hChannel)
+	$ChromePath = GUI_ChromePath()
 	$DownloadThreads = GUICtrlRead($hDownloadThreads)
 	GUI_SetProxy()
 	GUICtrlSetData($hCheckUpdate, lang("GUI", "CancelUpdate", '取消更新'))
@@ -2425,7 +2564,7 @@ Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 
 	$IsUpdating = 1
 	Local $msg, $error
-	If Not IsHWnd($hSettings) Or Not $LatestChromeVer Then
+	If Not IsHWnd($hSettings) Or Not $LatestChromeVer Or Not ChromeVersionMatches($LatestChromeVer, $TargetVersion) Then
 		Do
 			$error = ""
 			StartChromeVersionCheck($Channel)
@@ -2447,11 +2586,18 @@ Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 		Return
 	EndIf
 
-	$LastCheckUpdate = _NowCalc()
-	IniWrite($inifile, "Settings", "LastCheckUpdate", $LastCheckUpdate)
+	If $TargetVersion = "" Then
+		$LastCheckUpdate = _NowCalc()
+		IniWrite($inifile, "Settings", "LastCheckUpdate", $LastCheckUpdate)
+	EndIf
 	$ChromeFileVersion = FileGetVersion($ChromeDir & "\chrome.dll", "FileVersion")
 	$ChromeLastChange = GetChromeLastChange($ChromeDir & "\chrome.dll")
 	If $LatestChromeVer = $ChromeLastChange Or $LatestChromeVer = $ChromeFileVersion Then
+		If $TargetVersion <> "" And ChromePayloadVersion($ChromeDir, $ChromeExe) = $LatestChromeVer Then
+			EndUpdate()
+			_GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "AlreadyInstalled", "此版本已安装，点击“确定”即可启动。"))
+			Return
+		EndIf
 		If Not IsHWnd($hSettings) Then
 			EndUpdate()
 			Return
@@ -2599,7 +2745,7 @@ EndFunc   ;==>CancelUpdate
 
 #Region get Chrome update info
 ; DLInfo: version | space-separated URLs | complete | success | error | message | optional SHA-256
-Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy = "")
+Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy = "", $target = "")
 	AdlibRegister("ResetTimer", 1000)
 	Local $arch = ChromeTargetArch($x86), $sha256 = ""
 	Local $endpoints[2] = ["https://update.googleapis.com/service/update2", "https://tools.google.com/service/update2"]
@@ -2608,7 +2754,7 @@ Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy
 		$endpoints[0] = ChromiumSnapshotBase($arch) & "LAST_CHANGE"
 		$endpoints[1] = ChromiumSnapshotBase($arch, True) & "LAST_CHANGE"
 	Else
-		$data = ChromeUpdateRequest($Channel, $arch, $appId)
+		$data = ChromeUpdateRequest($Channel, $arch, $appId, $target)
 		If $data = "" Then
 			_SetVar("DLInfo", "||1||1|" & lang("Update", "InvalidRequest", "请检查浏览器分支和 Windows 版本"))
 			Return
@@ -2641,11 +2787,15 @@ Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy
 		If $Channel = "Chromium" Then
 			$result = ParseChromiumSnapshot($body, $arch, $i = 1, $version, $urls)
 		Else
-			$result = ParseChromeUpdate($body, $appId, $version, $urls, $sha256)
+			$result = ParseChromeUpdate($body, $appId, $version, $urls, $sha256, $target)
 		EndIf
 		If $result = "ok" Then ExitLoop
 		If $result = "noupdate" Then
-			$error = StringFormat(lang("Update", "NoPackage", "当前系统暂无可用的 %s 安装包"), $Channel)
+			If $target <> "" Then
+				$error = StringFormat(lang("Update", "TargetUnavailable", "Google 暂未提供 %s 安装包，请更换分支或版本。"), $Channel & " " & $target)
+			Else
+				$error = StringFormat(lang("Update", "NoPackage", "当前系统暂无可用的 %s 安装包"), $Channel)
+			EndIf
 			ExitLoop
 		EndIf
 		$error = lang("Update", "ParseInfoFailed", "服务器返回的更新信息无法解析")
@@ -3043,33 +3193,47 @@ Func InstallChrome($ChromeInstaller = "")
 		MsgBox(48, "MyChrome", lang("Update", "UpdateInProgress", "浏览器正在更新，请稍后重试。"), 0, $hSettings)
 		Return 0
 	EndIf
-	Local $version = 0
-	If ExtractChromeFiles($ChromeInstaller, $ChromeDir) Then
+	Local $version = 0, $expected = $TargetVersion
+	If $downloaded And $Channel <> "Chromium" Then $expected = $LatestChromeVer
+	If ExtractChromeFiles($ChromeInstaller, $ChromeDir, $expected) Then
 		If $downloaded Then IniDelete($ChromeDir & "\~update\Update.ini", "Complete")
 		Local $prompt = lang("Update", "UpdateCloseChrome", '是否关闭 Chrome 浏览器以完成更新？\n点击“是”关闭浏览器，点击“否”推迟到下次启动时应用更新。')
 		If Not ChromeIsRunning($ChromePath, StringFormat($prompt)) Then $version = ApplyUpdate()
 	Else
+		Local $mismatch = @extended
 		Local $message = lang("Update", "ExtractChromeFailed", "提取 Google Chrome 程序文件失败！")
-		If $downloaded Then $message &= @CRLF & lang("Update", "InstallerSaved", "已保留安装包。请检查磁盘空间和目录权限，再点击“立即更新”重试。")
+		If $mismatch Then $message = lang("Update", "VersionMismatch", "程序文件与指定版本不符，请在设置中重新安装。")
+		If $downloaded Then $message &= @CRLF & lang("Update", "InstallerSaved", "已保留安装包。请检查磁盘空间和目录权限，再重试安装。")
 		MsgBox(16, "MyChrome", $message, 0, $hSettings)
 	EndIf
 	UnlockDirectory($lock)
 	Return $version
 EndFunc
 
-Func ExtractChromeFiles($installer, $dir)
+Func ExtractChromeFiles($installer, $dir, $expected = "")
 	If Not FileExists($installer) Or Not DirCreate($dir) Then Return False
 	Local $temp = _TempFile($dir, "~extract-")
 	If Not DirCreate($temp) Then Return False
-	Local $bin = $temp & "\Chrome-bin", $staged = False
+	Local $bin = $temp & "\Chrome-bin", $staged = False, $mismatch = False
 	Do
 		If Not UnpackChromeInstaller($installer, $temp) Then ExitLoop
 		Local $version = FindChromeVer($bin)
 		If Not $version Then ExitLoop
+		$mismatch = Not ChromeVersionMatches($version, $expected)
+		If $mismatch Then ExitLoop
 		$staged = StageChromeLayout($bin, $version, $temp & "\payload", $dir)
 	Until True
 	DirRemove($temp, 1)
-	Return $staged
+	Return SetExtended($mismatch, $staged)
+EndFunc
+
+Func ChromeReady($path, $target)
+	If $path = "" Then Return False
+	If ChromeUpdatePending($path) Then Return True
+	If $target = "" Then Return FileExists($path)
+	Local $dir, $exe
+	SplitPath($path, $dir, $exe)
+	Return ChromeVersionMatches(ChromePayloadVersion($dir, $exe), $target)
 EndFunc
 
 Func ChromeUpdatePending($path)
@@ -3093,6 +3257,7 @@ Func ApplyUpdate()
 	$ChromeLastChange = GetChromeLastChange($ChromeDir & "\chrome.dll")
 	If IsHWnd($hSettings) Then GUICtrlSetData($hCurrentVer, $version & "  " & $ChromeLastChange)
 	Local $updated = lang("Update", "UpdatedTo", "Google Chrome 浏览器已更新至 %s %s !")
+	If $TargetVersion <> "" And IsHWnd($hSettings) Then $updated = lang("Update", "VersionInstalled", "已安装 Chrome %s。点击设置页的“确定”启动，或点击“应用”保存选择。")
 	MsgBox(64, "MyChrome", StringFormat($updated, $version, $ChromeLastChange), 0, $hSettings)
 	Return $version
 EndFunc
@@ -3117,7 +3282,10 @@ Func EndUpdate()
 	EndIf
 
 	If IsHWnd($hSettings) Then
-		GUICtrlSetData($hCheckUpdate, lang("GUI", "UpdateNow", '立即更新'))
+		GUI_LoadVersionChoices()
+		GUI_ShowChromeTarget()
+		GUICtrlSetState($hChromePath, $GUI_ENABLE)
+		GUICtrlSetState($hGetChromePath, $GUI_ENABLE)
 		GUICtrlSetState($hChannel, $GUI_ENABLE)
 		GUICtrlSetState($hx86, $GUI_ENABLE)
 		GUICtrlSetState($hChromeSource, $GUI_ENABLE)

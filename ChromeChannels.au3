@@ -17,7 +17,28 @@ Func ChromeTargetArch($x86)
 	Return "x64"
 EndFunc
 
-Func ChromeUpdateRequest($channel, $arch, ByRef $appId)
+; A major selects the last available patch on that branch. A four-part version is exact.
+Func ValidChromeTarget($target)
+	Return $target = "" Or StringRegExp($target, '^[1-9][0-9]{0,3}(?:(?:\.[0-9]{1,5}){3})?\z')
+EndFunc
+
+Func ChromeVersionMatches($version, $target)
+	If $target = "" Then Return True
+	If StringInStr($target, ".") Then Return $version == $target
+	Return StringLeft($version, StringLen($target) + 1) == $target & "."
+EndFunc
+
+; Keep ChromePath as the default installation. Only the executable directory changes.
+Func ChromeVersionPath($path, $channel, $x86, $target)
+	If $target = "" Then Return $path
+	If Not ValidChromeTarget($target) Or Not StringRegExp($channel, '^(Stable|Beta|Dev|Canary)\z') Then Return ""
+	Local $pos = StringInStr($path, "\", 0, -1)
+	If $pos = StringLen($path) Then Return ""
+	Return StringLeft($path, $pos) & "Versions\" & $channel & "-" & ChromeTargetArch($x86) & "-" & $target & "\" & StringTrimLeft($path, $pos)
+EndFunc
+
+Func ChromeUpdateRequest($channel, $arch, ByRef $appId, $target = "")
+	If Not ValidChromeTarget($target) Then Return ""
 	Local $ap = "", $version = ChromeWindowsVersion()
 	If $version = "" Then Return ""
 	$appId = "{8A69D345-D564-463C-AFF1-A69D9E530F96}"
@@ -35,11 +56,16 @@ Func ChromeUpdateRequest($channel, $arch, ByRef $appId)
 			Return ""
 	EndSwitch
 
+	Local $attributes = ""
+	If $target <> "" Then
+		If Not StringInStr($target, ".") Then $target &= "."
+		$attributes = ' targetversionprefix="' & $target & '" rollback_allowed="true"'
+	EndIf
 	; Request the complete installer even when switching from a newer channel.
 	Return '<?xml version="1.0" encoding="UTF-8"?>' & _
 			'<request protocol="3.0" version="1.3.32.7" ismachine="0" installsource="update3web-ondemand" dedup="cr">' & _
 			'<os platform="win" version="' & $version & '" sp="" arch="' & $arch & '"/>' & _
-			'<app appid="' & $appId & '" version="0.0.0.0" ap="' & $ap & '" lang="zh-CN"><updatecheck/></app></request>'
+			'<app appid="' & $appId & '" version="0.0.0.0" ap="' & $ap & '" lang="zh-CN"><updatecheck' & $attributes & '/></app></request>'
 EndFunc
 
 Func ChromiumSnapshotBase($arch, $alternate = False)
@@ -79,7 +105,7 @@ Func ReadChromeUpdate($session, $host, $path, $data, ByRef $status)
 EndFunc
 
 ; Only pair a full installer with the URLs from the requested app's update check.
-Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls, ByRef $sha256)
+Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls, ByRef $sha256, $target = "")
 	$version = ""
 	$urls = ""
 	$sha256 = ""
@@ -100,6 +126,7 @@ Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls, ByRef $sha256
 	If Not IsObj($manifest) Then Return ""
 	Local $latest = $manifest.getAttribute("version")
 	If Not StringRegExp($latest, '^\d+\.\d+\.\d+\.\d+\z') Then Return ""
+	If Not ChromeVersionMatches($latest, $target) Then Return "noupdate"
 	Local $name = ""
 	For $package In $manifest.selectNodes("packages/package")
 		Local $file = $package.getAttribute("name")

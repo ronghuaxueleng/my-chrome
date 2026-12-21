@@ -1,8 +1,8 @@
-﻿latest=3.8.6
-url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.6.7z
-url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.6_x64.7z
-sha256=4DEC2FF565C1701CC2A79997AFFE16941563E5938E49F276760A01EFE5D2BAA5
-sha256_x64=79094A75F03E1D074BE76F84CF40ED54500E6AB16B6D8E0ABDC139222CA782D8
-update=修复 Chrome 安装包提取失败的问题，重试时复用已校验的安装包。坚果云账号和文件夹可保存，应用密码存于本机 Windows 凭据管理器。
-update_zh-TW=修正 Chrome 安裝檔解壓縮失敗的問題，重試時重用已驗證的安裝檔。可儲存堅果雲帳號和資料夾，應用程式密碼存於本機 Windows 認證管理員。
-update_en-US=Fixed Chrome installer extraction and reuse verified downloads on retry. Nutstore settings are saved, with the app password held in Windows Credential Manager on this PC.
+﻿latest=3.8.7
+url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.7.7z
+url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.7_x64.7z
+sha256=25F8F5726E3AD2BE714D4F42EF09BFE1477BDB412D5704B4F25D23B5B913ED1C
+sha256_x64=3612FD7952269BFD0E52D3ACDBE1F0BC809AD2A3BB50E300D0C5CD18EA1E1572
+update=支持指定 Chrome 主版本号或完整版本号，各版本共用用户数据。指定版本时暂停浏览器自动更新。修复启动较慢时鼠标钩子可能影响其他程序的问题。
+update_zh-TW=支援指定 Chrome 主版本號或完整版本號，各版本共用使用者資料。指定版本時暫停瀏覽器自動更新。修正啟動較慢時滑鼠掛鉤可能影響其他程式的問題。
+update_en-US=Select a Chrome major or exact version and reuse your profile. Pinning a version pauses browser updates. Fixed a mouse hook that could affect other apps during slow startup.

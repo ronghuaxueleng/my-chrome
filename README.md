@@ -21,6 +21,10 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 ## 最近更新
+ **v3.8.7**
+
+ 支持指定 Chrome 主版本号或完整版本号，各版本共用用户数据。指定版本时暂停浏览器自动更新。修复 Chrome 启动较慢时鼠标钩子可能影响其他程序的问题。
+
  **v3.8.6**
 
  支持直接包含 `Chrome-bin` 和内嵌 `chrome.7z` 的安装包。提取失败后会保留已下载的完整安装包，再次点击“立即更新”时校验并复用相同分支、位数和版本的文件。坚果云设置支持本机保存。
@@ -47,7 +51,7 @@ GNU General Public License for more details.
 [更新历史](https://github.com/cnjackchen/my-chrome/wiki/History)
 
 ## 下载
-[32 位启动器](release/MyChrome_v3.8.6.7z) · [64 位启动器](release/MyChrome_v3.8.6_x64.7z)
+[32 位启动器](release/MyChrome_v3.8.7.7z) · [64 位启动器](release/MyChrome_v3.8.7_x64.7z)
  
 32位系统只能用32位的MyChrome/Chrome；64位系统可用任意选择使用32/64位的MyChrome/Chrome。
 
@@ -62,6 +66,14 @@ GNU General Public License for more details.
  2. 运行 `MyChrome.exe` 显示设置界面，如有必要修改设置。
  3. 点击 `确定`... 就这么简单!
  4. 以后如果要调用设置界面，双击`MyChrome.vbs`。
+
+### 运行旧版 Chrome
+
+从 MyChrome 3.8.7 起，在“常规”页选择 Stable、Beta、Dev 或 Canary，在“指定版本”中填写主版本号（如 `158`）或完整版本号（如 `158.0.8127.108`）。主版本号会匹配该分支可用的最新补丁，具体版本以 Google 提供的安装包为准。点击“安装指定版本”，安装完成后点“确定”启动。
+
+指定版本的程序保存在 Chrome 程序目录下的 `Versions` 文件夹。启动器在 `MyChrome.ini` 中保存 `TargetVersion`，暂停浏览器自动更新。选回“最新”或清空版本号后点“确定”，即可切回原程序路径并恢复原更新周期。
+
+各版本共用设置中的用户数据目录。切换前请退出 Chrome。旧版可能无法读取新版保存的部分数据。
 
 ### 将启动器配置备份到坚果云
 

@@ -107,6 +107,7 @@ Func StageChromeFiles($dir, $payload)
 EndFunc
 
 Func StageChromeLayout($source, $version, $payload, $dir)
+	If FileGetVersion($source & "\" & $version & "\chrome.dll") <> $version Then Return False
 	If Not DirCopy($source & "\" & $version, $payload) Then Return False
 	Local $files = _FileListToArray($source, "*", $FLTA_FILES)
 	If @error Then Return False
