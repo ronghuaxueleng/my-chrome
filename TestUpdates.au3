@@ -6,6 +6,7 @@
 Global $root = _TempFile(@TempDir, "MyChrome-test-")
 Assert(DirCreate($root), "create temporary directory")
 TestRelease()
+TestChromeInstaller()
 TestBrowser()
 TestChromeChannels()
 TestProfile()
@@ -30,18 +31,20 @@ Func TestChromeChannels()
 	Assert(StringInStr($canary, 'ap="x64-canary"') And $canaryId <> $chromeId, "Canary app")
 	Assert(ChromeUpdateRequest("unknown", "x64", $id) = "", "reject an unknown channel")
 
+	Local $sha256, $expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	Local $app = '<response><app status="ok" appid="' & $chromeId & '">'
 	Local $xml = $app & '<updatecheck status="ok"><urls><url codebase="http://dl.google.com/a/"/>' & _
 			'<url codebase="https://dl.google.com/b/"/></urls>' & @LF & '<manifest other="1" version="160.0.1.2">' & _
-			'<actions><action name="ignore.exe"/></actions>' & @LF & '<packages><package name="chrome_installer.exe"/>' & _
+			'<actions><action name="ignore.exe"/></actions>' & @LF & '<packages><package name="chrome_installer.exe" hash_sha256="' & $expected & '"/>' & _
 			'</packages></manifest></updatecheck></app></response>'
-	Assert(ParseChromeUpdate($xml, $chromeId, $version, $urls) = "ok", "multiline Omaha XML")
+	Assert(ParseChromeUpdate($xml, $chromeId, $version, $urls, $sha256) = "ok", "multiline Omaha XML")
+	Assert($sha256 = $expected, "digest from the selected package")
 	Assert($version = "160.0.1.2" And $urls == "https://dl.google.com/b/chrome_installer.exe", "HTTPS installer only")
-	Assert(ParseChromeUpdate($app & '<updatecheck status="noupdate"/></app></response>', $chromeId, $version, $urls) = "noupdate", "no compatible installer")
-	Assert($version = "" And $urls = "", "no stale link after a channel change")
-	Assert(ParseChromeUpdate($xml, $canaryId, $version, $urls) = "", "ignore another app")
-	Assert(ParseChromeUpdate(StringReplace($xml, "https:", "http:"), $chromeId, $version, $urls) = "", "no secure URL")
-	Assert(ParseChromeUpdate("<response>", $chromeId, $version, $urls) = "", "truncated response")
+	Assert(ParseChromeUpdate($app & '<updatecheck status="noupdate"/></app></response>', $chromeId, $version, $urls, $sha256) = "noupdate", "no compatible installer")
+	Assert($version = "" And $urls = "" And $sha256 = "", "no stale link after a channel change")
+	Assert(ParseChromeUpdate($xml, $canaryId, $version, $urls, $sha256) = "", "ignore another app")
+	Assert(ParseChromeUpdate(StringReplace($xml, "https:", "http:"), $chromeId, $version, $urls, $sha256) = "", "no secure URL")
+	Assert(ParseChromeUpdate("<response>", $chromeId, $version, $urls, $sha256) = "", "truncated response")
 
 	Assert(ParseChromiumSnapshot("123" & @CRLF, "x64", False, $version, $urls) = "ok", "trim snapshot revision")
 	Assert($version = "123" And StringInStr($urls, "/Win_x64/123/mini_installer.exe"), "Chromium x64")
@@ -85,6 +88,36 @@ Func TestRelease()
 	Assert(Not InstallLauncherArchive($archive, $hash, $launcher, $unpack) And FileRead($launcher) = "previous launcher", "reject before replacement")
 	Assert(InstallLauncherArchive($archive, $trusted, $launcher, $unpack), "extract and install trusted archive")
 	Assert(FileRead($launcher & ".bak") = "previous launcher" And FileGetVersion($launcher) = $version & ".0", "installed executable and backup")
+EndFunc
+
+Func TestChromeInstaller()
+	Local $dir = $root & "\installer", $bin = $dir & "\Chrome-bin", $installer = $dir & "\chrome_installer.exe"
+	Local $version = FileGetVersion(@AutoItExe), $target = "Beta-x64-" & $version
+	DirCreate($bin & "\" & $version)
+	FileCopy(@AutoItExe, $bin & "\chrome.exe")
+	FileCopy(@AutoItExe, $bin & "\" & $version & "\chrome.dll")
+	Local $pack = '"' & @ScriptDir & '\7zr.exe" a -t7z -mx=0 '
+	Assert(RunWait($pack & 'chrome.7z Chrome-bin', $dir, @SW_HIDE) = 0, "pack direct Chrome-bin")
+	FileCopy($dir & "\chrome.7z", $installer)
+	Assert(Not CachedChromeInstaller($dir, $target, ""), "incomplete downloads cannot be reused")
+	Local $expected = Hex(_Crypt_HashFile($installer, $CALG_SHA_256))
+	Assert(Not RememberChromeInstaller($dir, $target, "bad"), "reject unexpected installer digest")
+	Assert(RememberChromeInstaller($dir, $target, $expected), "record completed installer")
+	Assert(CachedChromeInstaller($dir, $target, $expected), "reuse on retry")
+	Assert(Not CachedChromeInstaller($dir, "Beta-x86-" & $version, $expected), "ignore different architecture")
+	Assert(Not CachedChromeInstaller($dir, $target, "bad"), "ignore changed manifest digest")
+	Local $scratch = $dir & "\direct"
+	DirCreate($scratch)
+	Assert(UnpackChromeInstaller($installer, $scratch), "Chrome direct layout")
+	Assert(StageChromeLayout($scratch & "\Chrome-bin", $version, $scratch & "\payload", $dir), "stage direct layout")
+	FileWrite($installer, "changed")
+	Assert(Not CachedChromeInstaller($dir, $target, $expected), "reject altered cache")
+	Local $nested = $dir & "\mini_installer.exe"
+	Assert(RunWait($pack & 'mini_installer.exe chrome.7z', $dir, @SW_HIDE) = 0, "pack nested layout")
+	$scratch = $dir & "\nested"
+	DirCreate($scratch)
+	Assert(UnpackChromeInstaller($nested, $scratch), "Chromium nested layout")
+	Assert(StageChromeLayout($scratch & "\Chrome-bin", $version, $scratch & "\payload", $dir), "stage nested layout")
 EndFunc
 
 Func TestBrowser()

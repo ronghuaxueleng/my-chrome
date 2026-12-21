@@ -4,17 +4,17 @@
 #AutoIt3Wrapper_Compile_Both=y
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_Res_Description=Google Chrome Portable
-#AutoIt3Wrapper_Res_Fileversion=3.8.4.0
-#AutoIt3Wrapper_Res_LegalCopyright=甲壳虫<jdchenjian@gmail.com>
+#AutoIt3Wrapper_Res_Fileversion=3.8.6.0
+#AutoIt3Wrapper_Res_LegalCopyright=甲壳虫（原作者） / ronghuaxueleng（维护者）
 #AutoIt3Wrapper_Res_Language=1033
 #AutoIt3Wrapper_AU3Check_Parameters=-q
 #AutoIt3Wrapper_Run_Au3Stripper=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
-#pragma compile(FileVersion, 3.8.4.0)
-#pragma compile(ProductVersion, 3.8.4)
+#pragma compile(FileVersion, 3.8.6.0)
+#pragma compile(ProductVersion, 3.8.6)
 #pragma compile(FileDescription, Google Chrome Portable)
-#pragma compile(LegalCopyright, 甲壳虫<jdchenjian@gmail.com>)
+#pragma compile(LegalCopyright, 甲壳虫（原作者） / ronghuaxueleng（维护者）)
 
 #include <Date.au3>
 #include <Constants.au3>
@@ -38,7 +38,7 @@
 #include "ChromeChannels.au3"
 
 Global $WinVersion = _WinAPI_GetVersion()
-Global Const $AppVersion = "3.8.4" ; MyChrome version
+Global Const $AppVersion = "3.8.6" ; MyChrome version
 Global $AppName = StringRegExpReplace(@ScriptName, "\.[^.]*$", "")
 Global $inifile = @ScriptDir & "\" & $AppName & ".ini"
 Global $Language = IniRead($inifile, "Settings", "Language", "Auto")
@@ -77,6 +77,7 @@ Global $CancelAppUpdate
 Global $hSettings, $SettingsOK
 Global $hSettingsOK, $hSettingsApply, $hStausbar
 Global $hNutstoreAccount, $hNutstorePassword, $hNutstoreFolder, $hNutstoreUpload, $hNutstoreResult
+Global $NutstoreSavedAccount = ""
 Global $hChromePath, $hGetChromePath, $hChromeSource, $hCheckUpdate
 Global $hChannel, $hx86, $hUpdateInterval, $hLatestChromeVer, $hCurrentVer, $hUserDataDir, $hCopyData, $hUrlList
 Global $hAppUpdate, $hCacheDir, $hSelectCacheDir, $hCacheSize
@@ -85,7 +86,7 @@ Global $hRunInBackground, $hLanguage, $hExApp, $hExAppAutoExit, $hExApp2
 Global $hBosskey, $hBosskeyM, $hBosskeyM1, $hBosskeyM2, $hWndProc, $hHide2Tray
 Global $hKeepLastTab, $hDoubleClick2CloseTab, $hRightClick2CloseTab, $hMouse2SwitchTab
 
-Global $ChromeFileVersion, $ChromeLastChange, $LatestChromeVer, $LatestChromeUrls, $SelectedUrl, $hUrlWindow
+Global $ChromeFileVersion, $ChromeLastChange, $LatestChromeVer, $LatestChromeUrls, $LatestChromeHash, $SelectedUrl, $hUrlWindow
 Global $DefaultChromeDir, $DefaultChromeVer, $DefaultUserDataDir
 Global $TrayTipProgress = 0
 Global $iThreadPid, $DownloadThreads
@@ -1178,7 +1179,7 @@ Func CheckAppUpdate()
 		MsgBox(64, "MyChrome", StringFormat(lang("AppUpdate", "Updated", "%s 已更新至 %s !"), "MyChrome", $version))
 	ElseIf $updated = 0 Then
 		Local $failed = lang("AppUpdate", "UpdateFailed", '%s 自动更新失败！\n\n是否去软件发布页手动下载？')
-		If MsgBox(20, "MyChrome", StringFormat($failed, "MyChrome")) = 6 Then ShellExecute("https://github.com/" & $AppRepository & "/tree/master/release")
+		If MsgBox(20, "MyChrome", StringFormat($failed, "MyChrome")) = 6 Then ShellExecute($AppHomepage & "/tree/master/release")
 	EndIf
 	Return $updated
 EndFunc
@@ -1274,12 +1275,11 @@ Func Settings()
 	Opt("ExpandEnvStrings", 0)
 	$hSettings = GUICreate(lang("GUI", "Title", 'MyChrome - 打造自己的 Google Chrome 便携版'), 500, 530)
 	GUISetOnEvent($GUI_EVENT_CLOSE, "ExitApp")
-	Local $LangCopyright = lang("GUI", "Copyright", 'MyChrome %s by 甲壳虫 <jdchenjian@gmail.com>')
-	$LangCopyright = StringFormat($LangCopyright, $AppVersion)
-	GUICtrlCreateLabel($LangCopyright, 5, 10, 490, -1, $SS_CENTER)
+	Local $heading = lang("GUI", "ProjectHeading", "MyChrome %s  |  维护者 %s")
+	GUICtrlCreateLabel(StringFormat($heading, $AppVersion, $AppMaintainer), 5, 10, 490, -1, $SS_CENTER)
 	GUICtrlSetCursor(-1, 0)
 	GUICtrlSetColor(-1, 0x0000FF)
-	GUICtrlSetTip(-1, lang("GUI", "CopyrightTips", '点击打开 MyChrome 主页'))
+	GUICtrlSetTip(-1, $AppHomepage)
 	GUICtrlSetOnEvent(-1, "OpenWebsite")
 
 	;Tab General
@@ -1543,20 +1543,23 @@ Func Settings()
 	EndIf
 
 	GUICtrlCreateTabItem(lang("Nutstore", "Tab", "坚果云"))
-	GUICtrlCreateLabel(StringFormat(lang("Nutstore", "Description", "上传已保存的 %s，同名云端文件会被覆盖。若刚修改了设置，请先点“应用”。"), $AppName & ".ini"), 20, 80, 455, 44, $SS_NOPREFIX)
+	GUICtrlCreateLabel(StringFormat(lang("Nutstore", "Description", "上传已保存的 %s，覆盖云端同名文件。修改设置后请先点“应用”。"), $AppName & ".ini"), 20, 80, 455, 44, $SS_NOPREFIX)
+	Local $account = IniRead($inifile, "Nutstore", "Account", "")
 	GUICtrlCreateLabel(lang("Nutstore", "Account", "坚果云账号"), 20, 140, 126, 20)
-	$hNutstoreAccount = GUICtrlCreateInput("", 150, 136, 320, 24)
+	$hNutstoreAccount = GUICtrlCreateInput($account, 150, 136, 320, 24)
 	GUICtrlCreateLabel(lang("Nutstore", "Password", "应用密码"), 20, 176, 126, 20)
 	$hNutstorePassword = GUICtrlCreateInput("", 150, 172, 320, 24, BitOR($ES_PASSWORD, $ES_AUTOHSCROLL))
+	If NutstoreReadPassword($inifile, $account) <> "" Then GUI_MaskNutstorePassword($account)
 	GUICtrlCreateLabel(lang("Nutstore", "PasswordHelp", "如何获取应用密码"), 150, 202, 320, 20)
 	GUICtrlSetColor(-1, 0x0000FF)
 	GUICtrlSetCursor(-1, 0)
 	GUICtrlSetOnEvent(-1, "GUI_NutstoreHelp")
 	GUICtrlCreateLabel(lang("Nutstore", "Folder", "已有云端文件夹"), 20, 246, 126, 20)
-	$hNutstoreFolder = GUICtrlCreateInput("我的坚果云", 150, 242, 320, 24)
+	$hNutstoreFolder = GUICtrlCreateInput(IniRead($inifile, "Nutstore", "Folder", "我的坚果云"), 150, 242, 320, 24)
 	$hNutstoreUpload = GUICtrlCreateButton(lang("Nutstore", "Upload", "上传到坚果云"), 150, 286, 180, 28)
 	GUICtrlSetOnEvent(-1, "GUI_UploadNutstore")
-	$hNutstoreResult = GUICtrlCreateLabel("", 20, 334, 450, 80, $SS_NOPREFIX)
+	GUICtrlCreateLabel(lang("Nutstore", "Remember", "点击“应用”或“确定”即可保存，上传成功也会自动保存。应用密码存于本机 Windows 凭据管理器，清空后点“应用”即可删除。"), 20, 330, 455, 48, $SS_NOPREFIX)
+	$hNutstoreResult = GUICtrlCreateLabel("", 20, 385, 455, 65, $SS_NOPREFIX)
 
 	GUICtrlCreateTabItem("")
 	$hSettingsOK = GUICtrlCreateButton(lang("GUI", "OK", '确定'), 260, 480, 70, 20)
@@ -1592,13 +1595,39 @@ Func GUI_NutstoreHelp()
 	ShellExecute("https://help.jianguoyun.com/?p=2064")
 EndFunc
 
+Func GUI_MaskNutstorePassword($account)
+	$NutstoreSavedAccount = $account
+	GUICtrlSetData($hNutstorePassword, "********")
+	_SendMessage(GUICtrlGetHandle($hNutstorePassword), $EM_SETMODIFY, 0)
+EndFunc
+
+Func GUI_NutstorePassword($account)
+	Local $input = GUICtrlRead($hNutstorePassword)
+	If $NutstoreSavedAccount = "" Or $input <> "********" Or _SendMessage(GUICtrlGetHandle($hNutstorePassword), $EM_GETMODIFY) Then Return $input
+	If $account <> $NutstoreSavedAccount Then Return ""
+	Return Default
+EndFunc
+
+Func GUI_SaveNutstore($account, $folder, $password)
+	If Not SaveNutstoreSettings($inifile, $account, $folder, $password) Then Return False
+	If IsKeyword($password) Then Return True
+	If $password <> "" And $account <> "" Then
+		GUI_MaskNutstorePassword($account)
+	Else
+		$NutstoreSavedAccount = ""
+		GUICtrlSetData($hNutstorePassword, "")
+	EndIf
+	Return True
+EndFunc
+
 Func GUI_UploadNutstore()
-	Local $account = StringStripWS(GUICtrlRead($hNutstoreAccount), 3), $password = GUICtrlRead($hNutstorePassword)
+	Local $account = StringStripWS(GUICtrlRead($hNutstoreAccount), 3), $password = GUI_NutstorePassword($account)
+	If IsKeyword($password) Then $password = NutstoreReadPassword($inifile, $account)
 	If $account = "" Or $password = "" Then
 		GUICtrlSetData($hNutstoreResult, lang("Nutstore", "Credentials", "请输入坚果云账号和应用密码。"))
 		Return
 	EndIf
-	Local $fileName = $AppName & ".ini", $folder = GUICtrlRead($hNutstoreFolder)
+	Local $fileName = $AppName & ".ini", $folder = StringStripWS(GUICtrlRead($hNutstoreFolder), 3)
 	Local $path = NutstoreConfigPath($folder, $fileName)
 	If $path = "" Then
 		GUICtrlSetData($hNutstoreResult, lang("Nutstore", "InvalidFolder", "请输入坚果云中的文件夹路径，例如 我的坚果云/备份。"))
@@ -1613,8 +1642,8 @@ Func GUI_UploadNutstore()
 	Local $status = UploadNutstoreConfig($inifile, $path, $account, $password, $proxy), $message
 	Switch $status
 		Case 200, 201, 204
-			GUICtrlSetData($hNutstorePassword, "")
 			$message = StringFormat(lang("Nutstore", "Uploaded", "已将 %s 上传到云端文件夹 %s。"), $fileName, $folder)
+			If Not GUI_SaveNutstore($account, $folder, $password) Then $message &= @CRLF & lang("Nutstore", "SaveFailed", "无法保存坚果云信息，请检查配置文件写入权限和 Windows 凭据管理器。")
 		Case $NutstoreFileError
 			$message = StringFormat(lang("Nutstore", "ReadFailed", "无法读取 %s，或文件为空。请先保存设置。"), $fileName)
 		Case 0
@@ -1893,6 +1922,19 @@ Func GUI_SettingsApply()
 	Local $msg, $var
 	FileChangeDir(@ScriptDir)
 	Opt("ExpandEnvStrings", 0)
+	Local $account = StringStripWS(GUICtrlRead($hNutstoreAccount), 3)
+	Local $folder = StringStripWS(GUICtrlRead($hNutstoreFolder), 3)
+	Local $password = GUI_NutstorePassword($account)
+	If $account = "" And $password <> "" Then
+		Opt("ExpandEnvStrings", 1)
+		MsgBox(48, "MyChrome", lang("Nutstore", "Credentials", "请输入坚果云账号和应用密码。"), 0, $hSettings)
+		Return SetError(1)
+	EndIf
+	If Not GUI_SaveNutstore($account, $folder, $password) Then
+		Opt("ExpandEnvStrings", 1)
+		MsgBox(48, "MyChrome", lang("Nutstore", "SaveFailed", "无法保存坚果云信息，请检查配置文件写入权限和 Windows 凭据管理器。"), 0, $hSettings)
+		Return SetError(1)
+	EndIf
 	$ChromePath = RelativePath(GUICtrlRead($hChromePath))
 
 	Local $LangIntvNever = lang("GUI", "IntvNever", "从不")
@@ -2186,6 +2228,7 @@ EndFunc   ;==>FindChromeVer
 Func StartChromeVersionCheck($channel)
 	$LatestChromeVer = ""
 	$LatestChromeUrls = ""
+	$LatestChromeHash = ""
 	_SetVar("DLInfo", "|||||")
 	_SetVar("ResponseTimer", _NowCalc())
 	Local $proxy = ""
@@ -2202,6 +2245,7 @@ Func ChromeVersionCheckDone(ByRef $error)
 			If $info[3] Then
 				$LatestChromeVer = $info[0]
 				$LatestChromeUrls = $info[1]
+				If UBound($info) > 6 Then $LatestChromeHash = StringStripWS($info[6], 3)
 			Else
 				$error = $info[5]
 			EndIf
@@ -2240,7 +2284,7 @@ EndFunc
 
 ; 打开网站
 Func OpenWebsite()
-	ShellExecute("http://bbs.kafan.cn/thread-1725205-1-1.html")
+	ShellExecute($AppHomepage)
 EndFunc   ;==>OpenWebsite
 
 ;~ 显示下载地址
@@ -2428,9 +2472,15 @@ Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 
 	Local $updated, $urls, $iCancel
 	Local $LangDownloadingChrome = lang("Update", "DownloadingChrome", '下载 Chrome')
-	$IsUpdating = $LatestChromeUrls
-	$TempDir = $ChromeDir & "\~update"
+	Local $TempDir = $ChromeDir & "\~update"
 	Local $localfile = $TempDir & "\chrome_installer.exe"
+	Local $target = $Channel & "-" & ChromeTargetArch($x86) & "-" & $LatestChromeVer
+	If CachedChromeInstaller($TempDir, $target, $LatestChromeHash) Then
+		$updated = InstallChrome()
+		EndUpdate()
+		Return $updated
+	EndIf
+	IniDelete($TempDir & "\Update.ini", "Complete")
 	If Not FileExists($TempDir) Then
 		DirCreate($TempDir)
 	EndIf
@@ -2504,9 +2554,12 @@ Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 		WEnd
 
 		If $aDlInfo[2] And $aDlInfo[3] Then ; 下载成功
-			FileSetAttrib($localfile, "+A") ; Win8中没这行会出错
-			$updated = InstallChrome() ; 安装更新
-			ExitLoop
+			IniDelete($TempDir & "\Update.ini", "general", "pid")
+			If RememberChromeInstaller($TempDir, $target, $LatestChromeHash) Then
+				$updated = InstallChrome()
+				ExitLoop
+			EndIf
+			$error = lang("Update", "InstallerCheckFailed", "无法校验或保存安装包，请检查磁盘空间后重试。")
 		EndIf
 
 		If $aDlInfo[4] Then
@@ -2545,11 +2598,10 @@ Func CancelUpdate()
 EndFunc   ;==>CancelUpdate
 
 #Region get Chrome update info
-; DLInfo: version | space-separated URLs | complete | success | error | message
+; DLInfo: version | space-separated URLs | complete | success | error | message | optional SHA-256
 Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy = "")
 	AdlibRegister("ResetTimer", 1000)
-	Local $arch = "x64"
-	If Number($x86) Or @OSArch = "X86" Then $arch = "x86"
+	Local $arch = ChromeTargetArch($x86), $sha256 = ""
 	Local $endpoints[2] = ["https://update.googleapis.com/service/update2", "https://tools.google.com/service/update2"]
 	Local $data = "", $appId, $version, $urls, $status, $result
 	If $Channel = "Chromium" Then
@@ -2589,7 +2641,7 @@ Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy
 		If $Channel = "Chromium" Then
 			$result = ParseChromiumSnapshot($body, $arch, $i = 1, $version, $urls)
 		Else
-			$result = ParseChromeUpdate($body, $appId, $version, $urls)
+			$result = ParseChromeUpdate($body, $appId, $version, $urls, $sha256)
 		EndIf
 		If $result = "ok" Then ExitLoop
 		If $result = "noupdate" Then
@@ -2600,7 +2652,7 @@ Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy
 	Next
 	_WinHttpCloseHandle($session)
 	If $version Then
-		_SetVar("DLInfo", $version & "|" & $urls & "|1|1||" & StringFormat(lang("Update", "UpdateGot", "已成功获取 %s 更新信息"), $Channel))
+		_SetVar("DLInfo", $version & "|" & $urls & "|1|1||" & StringFormat(lang("Update", "UpdateGot", "已成功获取 %s 更新信息"), $Channel) & "|" & $sha256)
 	Else
 		_SetVar("DLInfo", "||1||1|" & $error)
 	EndIf
@@ -2927,7 +2979,7 @@ Func __DownloadChrome($url, $localfile, $hDlFile, $DownloadThreads, $hHTTPOpen, 
 
 	FileClose($hDlFile)
 	FileSetAttrib($localfile, "+A") ; Win8中没这行会出错
-	If $remotesize And $remotesize <> FileGetSize($localfile) Then ; 文件大小不对，下载出错
+	If $remotesize And ($size <> $remotesize Or $remotesize <> FileGetSize($localfile)) Then
 		Return SetError(3, 0, $size & "|" & $remotesize & "|1||3|" & lang("Update", "InstallerSizeError", '已下载的 Chrome 安装包大小不正确'))
 	Else
 		Return SetError(0, 0, $size & "|" & $remotesize & "|1|1||" & lang("Update", "ChromeDownloadFinished", 'Google Chrome 下载完成'))
@@ -2978,7 +3030,8 @@ EndFunc   ;==>CreateThread
 Func InstallChrome($ChromeInstaller = "")
 	$ChromePath = FullPath($ChromePath)
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
-	If $ChromeInstaller = "" Then $ChromeInstaller = $ChromeDir & "\~update\chrome_installer.exe"
+	Local $downloaded = ($ChromeInstaller = "")
+	If $downloaded Then $ChromeInstaller = $ChromeDir & "\~update\chrome_installer.exe"
 	Local $extracting = lang("Update", "ExtractingChrome", "正在提取 Google Chrome 程序文件")
 	If IsHWnd($hSettings) Then
 		_GUICtrlStatusBar_SetText($hStausbar, $extracting)
@@ -2992,10 +3045,13 @@ Func InstallChrome($ChromeInstaller = "")
 	EndIf
 	Local $version = 0
 	If ExtractChromeFiles($ChromeInstaller, $ChromeDir) Then
+		If $downloaded Then IniDelete($ChromeDir & "\~update\Update.ini", "Complete")
 		Local $prompt = lang("Update", "UpdateCloseChrome", '是否关闭 Chrome 浏览器以完成更新？\n点击“是”关闭浏览器，点击“否”推迟到下次启动时应用更新。')
 		If Not ChromeIsRunning($ChromePath, StringFormat($prompt)) Then $version = ApplyUpdate()
 	Else
-		MsgBox(16, "MyChrome", lang("Update", "ExtractChromeFailed", "提取 Google Chrome 程序文件失败！"), 0, $hSettings)
+		Local $message = lang("Update", "ExtractChromeFailed", "提取 Google Chrome 程序文件失败！")
+		If $downloaded Then $message &= @CRLF & lang("Update", "InstallerSaved", "已保留安装包。请检查磁盘空间和目录权限，再点击“立即更新”重试。")
+		MsgBox(16, "MyChrome", $message, 0, $hSettings)
 	EndIf
 	UnlockDirectory($lock)
 	Return $version
@@ -3005,13 +3061,9 @@ Func ExtractChromeFiles($installer, $dir)
 	If Not FileExists($installer) Or Not DirCreate($dir) Then Return False
 	Local $temp = _TempFile($dir, "~extract-")
 	If Not DirCreate($temp) Then Return False
-	Local $tool = $temp & "\7zr.exe", $bin = $temp & "\Chrome-bin", $staged = False
+	Local $bin = $temp & "\Chrome-bin", $staged = False
 	Do
-		If Not FileInstall("7zr.exe", $tool, 1) Then ExitLoop
-		Local $result = RunWait('"' & $tool & '" x "' & $installer & '" -y', $temp, @SW_HIDE)
-		If @error Or $result <> 0 Then ExitLoop
-		$result = RunWait('"' & $tool & '" x "' & $temp & '\chrome.7z" -y', $temp, @SW_HIDE)
-		If @error Or $result <> 0 Then ExitLoop
+		If Not UnpackChromeInstaller($installer, $temp) Then ExitLoop
 		Local $version = FindChromeVer($bin)
 		If Not $version Then ExitLoop
 		$staged = StageChromeLayout($bin, $version, $temp & "\payload", $dir)
@@ -3057,7 +3109,7 @@ Func EndUpdate()
 
 	If $downloadLock Then
 		Local $TempDir = $ChromeDir & "\~update"
-		If Not ChromeIsUpdating($ChromeDir) And FileExists($TempDir) Then
+		If Not ChromeIsUpdating($ChromeDir) And FileExists($TempDir) And IniRead($TempDir & "\Update.ini", "Complete", "SHA256", "") = "" Then
 			DirRemove($TempDir, 1)
 		EndIf
 		UnlockDirectory($downloadLock)

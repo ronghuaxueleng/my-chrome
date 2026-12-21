@@ -12,6 +12,11 @@ Func ChromeWindowsVersion()
 	Return $os.MajorVersion & "." & $os.MinorVersion & "." & $os.BuildNumber & ".0"
 EndFunc
 
+Func ChromeTargetArch($x86)
+	If Number($x86) Or @OSArch = "X86" Then Return "x86"
+	Return "x64"
+EndFunc
+
 Func ChromeUpdateRequest($channel, $arch, ByRef $appId)
 	Local $ap = "", $version = ChromeWindowsVersion()
 	If $version = "" Then Return ""
@@ -74,9 +79,10 @@ Func ReadChromeUpdate($session, $host, $path, $data, ByRef $status)
 EndFunc
 
 ; Only pair a full installer with the URLs from the requested app's update check.
-Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls)
+Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls, ByRef $sha256)
 	$version = ""
 	$urls = ""
+	$sha256 = ""
 	Local $doc = ObjCreate("Msxml2.DOMDocument.6.0")
 	If Not IsObj($doc) Then Return ""
 	$doc.async = False
@@ -99,6 +105,10 @@ Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls)
 		Local $file = $package.getAttribute("name")
 		If StringRegExp($file, '(?i)^[a-z0-9_.-]+\.exe\z') Then
 			$name = $file
+			If IsObj($package.selectSingleNode("@hash_sha256")) Then
+				$sha256 = $package.getAttribute("hash_sha256")
+				If Not StringRegExp($sha256, '(?i)^[0-9a-f]{64}\z') Then Return ""
+			EndIf
 			ExitLoop
 		EndIf
 	Next

@@ -5,7 +5,9 @@
 #include "WinHttp.au3"
 
 Global Const $AppUpdateHost = "raw.githubusercontent.com"
-Global Const $AppRepository = "ronghuaxueleng/my-chrome"
+Global Const $AppMaintainer = "ronghuaxueleng"
+Global Const $AppRepository = $AppMaintainer & "/my-chrome"
+Global Const $AppHomepage = "https://github.com/" & $AppRepository
 Global Const $AppUpdateRoot = "/" & $AppRepository & "/master/"
 
 ; Both the manifest and archives come from this repository with normal TLS validation.

@@ -1,10 +1,67 @@
 #include-once
 #include <FileConstants.au3>
 #include <StringConstants.au3>
+#include <WinAPI.au3>
 #include "WinHttp.au3"
 
 Global Const $NutstoreHost = "dav.jianguoyun.com"
 Global Const $NutstoreFileError = -1
+Global Const $NutstoreCredential = "dword Flags;dword Type;ptr TargetName;ptr Comment;dword WrittenLow;dword WrittenHigh;" & _
+		"dword BlobSize;ptr Blob;dword Persist;dword AttributeCount;ptr Attributes;ptr TargetAlias;ptr UserName"
+
+; Scope the Windows generic credential to this launcher configuration on this PC.
+Func NutstoreCredentialTarget($file)
+	Return "MyChrome:Nutstore:" & StringLower(_WinAPI_GetFullPathName($file))
+EndFunc
+
+Func NutstoreReadPassword($file, $account)
+	If $account = "" Then Return ""
+	Local $result = DllCall("advapi32.dll", "bool", "CredReadW", "wstr", NutstoreCredentialTarget($file), "dword", 1, "dword", 0, "ptr*", 0)
+	If @error Or Not $result[0] Then Return ""
+	Local $entry = DllStructCreate($NutstoreCredential, $result[4]), $password = ""
+	If $entry.UserName And _WinAPI_GetString($entry.UserName) = $account And $entry.BlobSize > 0 Then
+		Local $blob = DllStructCreate("byte[" & $entry.BlobSize & "]", $entry.Blob)
+		$password = BinaryToString(DllStructGetData($blob, 1), $SB_UTF16LE)
+	EndIf
+	DllCall("advapi32.dll", "none", "CredFree", "ptr", $result[4])
+	Return $password
+EndFunc
+
+Func NutstoreWritePassword($file, $account, $password)
+	Local $target = NutstoreCredentialTarget($file), $result
+	If $account = "" Or $password = "" Then
+		$result = DllCall("advapi32.dll", "bool", "CredDeleteW", "wstr", $target, "dword", 1, "dword", 0)
+		If @error Then Return False
+		Return $result[0] Or _WinAPI_GetLastError() = 1168 ; already absent
+	EndIf
+
+	Local $name = DllStructCreate("wchar[" & (StringLen($target) + 1) & "]")
+	Local $user = DllStructCreate("wchar[" & (StringLen($account) + 1) & "]")
+	Local $secret = DllStructCreate("wchar[" & (StringLen($password) + 1) & "]")
+	DllStructSetData($name, 1, $target)
+	DllStructSetData($user, 1, $account)
+	DllStructSetData($secret, 1, $password)
+	Local $entry = DllStructCreate($NutstoreCredential)
+	$entry.Type = 1 ; CRED_TYPE_GENERIC
+	$entry.Persist = 2 ; CRED_PERSIST_LOCAL_MACHINE, current Windows user
+	$entry.TargetName = DllStructGetPtr($name)
+	$entry.UserName = DllStructGetPtr($user)
+	$entry.Blob = DllStructGetPtr($secret)
+	$entry.BlobSize = DllStructGetSize($secret) - 2
+	$result = DllCall("advapi32.dll", "bool", "CredWriteW", "struct*", $entry, "dword", 0)
+	Return Not @error And $result[0]
+EndFunc
+
+Func SaveNutstoreSettings($file, $account, $folder, $password)
+	Local $previous = IniRead($file, "Nutstore", "Account", "")
+	If Not ($previous == $account) Or Not (IniRead($file, "Nutstore", "Folder", "") == $folder) Then
+		Local $settings = "Account=" & $account & @LF & "Folder=" & $folder
+		If Not IniWriteSection($file, "Nutstore", $settings) Then Return False
+	EndIf
+	; Default means the user left the masked password untouched.
+	If IsKeyword($password) Or ($previous = "" And $password = "") Then Return True
+	Return NutstoreWritePassword($file, $account, $password)
+EndFunc
 
 Func NutstoreConfigPath($folder, $iniName)
 	$folder = StringReplace(StringStripWS($folder, 3), "\", "/")

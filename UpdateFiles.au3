@@ -1,4 +1,5 @@
 #include-once
+#include <Crypt.au3>
 #include <File.au3>
 #include <WinAPIFiles.au3>
 #include <WinAPIProc.au3>
@@ -17,6 +18,39 @@ EndFunc
 Func UnlockDirectory($mutex)
 	_WinAPI_ReleaseMutex($mutex)
 	_WinAPI_CloseHandle($mutex)
+EndFunc
+
+; The download worker can preallocate the full file before every range has arrived.
+; Only publish a cache record after it reports completion and the digest matches.
+Func RememberChromeInstaller($dir, $target, $expected)
+	Local $hash = _Crypt_HashFile($dir & "\chrome_installer.exe", $CALG_SHA_256)
+	If @error Then Return False
+	Local $digest = Hex($hash)
+	If $expected <> "" And $digest <> $expected Then Return False
+	Return IniWriteSection($dir & "\Update.ini", "Complete", "Target=" & $target & @LF & "SHA256=" & $digest)
+EndFunc
+
+Func CachedChromeInstaller($dir, $target, $expected)
+	Local $ini = $dir & "\Update.ini"
+	If IniRead($ini, "Complete", "Target", "") <> $target Then Return False
+	Local $digest = IniRead($ini, "Complete", "SHA256", "")
+	If Not StringRegExp($digest, '(?i)^[0-9a-f]{64}\z') Then Return False
+	If $expected <> "" And $digest <> $expected Then Return False
+	Local $hash = _Crypt_HashFile($dir & "\chrome_installer.exe", $CALG_SHA_256)
+	Return Not @error And Hex($hash) = $digest
+EndFunc
+
+Func UnpackChromeInstaller($installer, $temp)
+	Local $tool = $temp & "\7zr.exe"
+	If Not FileInstall("7zr.exe", $tool, 1) Then Return False
+	Local $result = RunWait('"' & $tool & '" x "' & $installer & '" -y', $temp, @SW_HIDE)
+	If @error Or $result <> 0 Then Return False
+	; Uncompressed Chrome installers already contain Chrome-bin. Chromium and older
+	; installers wrap that directory in a second archive.
+	If FileExists($temp & "\Chrome-bin\chrome.exe") Then Return True
+	If Not FileExists($temp & "\chrome.7z") Then Return False
+	$result = RunWait('"' & $tool & '" x "' & $temp & '\chrome.7z" -y', $temp, @SW_HIDE)
+	Return Not @error And $result = 0 And FileExists($temp & "\Chrome-bin\chrome.exe")
 EndFunc
 
 Func ChromePayloadVersion($dir, $exe = "chrome.exe")

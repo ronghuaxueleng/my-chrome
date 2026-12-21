@@ -6,7 +6,7 @@ MyChrome 是Google Chrome的便携版引导器，
 3. 便携版浏览器可自动更新，支持Stable / Beta / Dev / Canary / Chromium，可设置代{过}{滤}理服务器，支持多线程下载。
 4. 支持浏览器启动/退出时运行外部程序。
 
-![https://github.com/cnjackchen/my-chrome/blob/master/MyChrome_v3.7.gif](https://github.com/cnjackchen/my-chrome/blob/master/MyChrome_v3.7.gif)
+![MyChrome 3.8.6 设置界面，依次展示常规、高级、更多和坚果云选项卡](MyChrome_v3.8.6.gif)
 
 ## License
 
@@ -21,6 +21,14 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 ## 最近更新
+ **v3.8.6**
+
+ 支持直接包含 `Chrome-bin` 和内嵌 `chrome.7z` 的安装包。提取失败后会保留已下载的完整安装包，再次点击“立即更新”时校验并复用相同分支、位数和版本的文件。坚果云设置支持本机保存。
+
+ **v3.8.5**
+
+ 设置窗口顶部显示当前维护者。点击署名可打开 [MyChrome 的 GitHub 主页](https://github.com/ronghuaxueleng/my-chrome)。
+
  **v3.8.4**
 
  修复 Stable、Beta、Dev、Canary 查询更新失败的问题。Chromium 按系统位数和“只下载 32 位浏览器”选项选择快照。旧配置中的新浪下载源自动改用 Google 官方源。
@@ -39,7 +47,7 @@ GNU General Public License for more details.
 [更新历史](https://github.com/cnjackchen/my-chrome/wiki/History)
 
 ## 下载
-[32 位启动器](release/MyChrome_v3.8.4.7z) · [64 位启动器](release/MyChrome_v3.8.4_x64.7z)
+[32 位启动器](release/MyChrome_v3.8.6.7z) · [64 位启动器](release/MyChrome_v3.8.6_x64.7z)
  
 32位系统只能用32位的MyChrome/Chrome；64位系统可用任意选择使用32/64位的MyChrome/Chrome。
 
@@ -59,7 +67,9 @@ GNU General Public License for more details.
 
 1. 登录坚果云网页版，在“账户信息 → 安全选项 → 第三方应用管理”中为 MyChrome 生成应用密码。[坚果云官方说明](https://help.jianguoyun.com/?p=2064)
 2. 双击启动器目录中的 MyChrome.vbs 打开设置。若刚修改过配置，先点“应用”，再切换到“坚果云”。
-3. 填写坚果云账号、应用密码和已有的云端文件夹，点击“上传到坚果云”。默认备份到“我的坚果云/MyChrome.ini”，再次上传会覆盖同名文件。应用密码仅用于当前设置窗口，上传成功后会清空。
+3. 填写坚果云账号、应用密码和已有的云端文件夹，点击“应用”保存，再点“上传到坚果云”。默认备份到“我的坚果云/MyChrome.ini”，再次上传会覆盖同名文件。
+
+点击“应用”“确定”或成功上传后，启动器会将账号和文件夹写入 INI。应用密码由当前 Windows 账户的凭据管理器保存在本机，按配置文件路径区分。换电脑、切换 Windows 账户或移动配置文件后需要重新输入。清空应用密码并点“应用”即可删除已保存的密码。
 
 备份内容是启动器同目录的 INI 文件。若改过启动器的文件名，配置和云端备份也会使用相应的名称。
 
@@ -69,6 +79,6 @@ GNU General Public License for more details.
 
 书签和历史记录随副本带过去。曾开启密码同步的用户可以在新环境登录同一 Google 账户恢复密码。仅保存在本机的密码可在原电脑通过 Chrome 密码管理器导出，再在新电脑导入，完成后请删除明文 CSV。网站 Cookie 受 Windows 和 Chrome 的加密保护，访问网站时可能需要重新登录。
 
-## 问题反馈
- 1. [Issues](https://github.com/cnjackchen/my-chrome/issues)
- 2. [卡饭论坛的帖子](http://bbs.kafan.cn/thread-1725205-1-1.html)
+## 项目链接
+ 1. [MyChrome 项目主页](https://github.com/ronghuaxueleng/my-chrome)
+ 2. [原项目 Issues](https://github.com/cnjackchen/my-chrome/issues)
