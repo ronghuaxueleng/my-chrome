@@ -21,6 +21,10 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 ## 最近更新
+ **v3.8.4**
+
+ 修复 Stable、Beta、Dev、Canary 查询更新失败的问题。Chromium 按系统位数和“只下载 32 位浏览器”选项选择快照。旧配置中的新浪下载源自动改用 Google 官方源。
+
  **v3.8.3**
 
  可在设置的“坚果云”选项卡中手动备份启动器配置。
@@ -35,7 +39,7 @@ GNU General Public License for more details.
 [更新历史](https://github.com/cnjackchen/my-chrome/wiki/History)
 
 ## 下载
-[32 位启动器](release/MyChrome_v3.8.3.7z) · [64 位启动器](release/MyChrome_v3.8.3_x64.7z)
+[32 位启动器](release/MyChrome_v3.8.4.7z) · [64 位启动器](release/MyChrome_v3.8.4_x64.7z)
  
 32位系统只能用32位的MyChrome/Chrome；64位系统可用任意选择使用32/64位的MyChrome/Chrome。
 

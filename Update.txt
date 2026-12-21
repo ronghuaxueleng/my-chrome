@@ -1,8 +1,8 @@
-﻿latest=3.8.3
-url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.3.7z
-url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.3_x64.7z
-sha256=9BE96249A7EF926CDA721B1C41485DA2341039436BACEC049C06083E870583C3
-sha256_x64=AEDF8C29C07D519825DF2FD974953360706C4545D6A0B93503ED44AFB2D30D13
-update=设置中新增坚果云选项卡，可通过 WebDAV 手动备份已保存的启动器 INI 配置。
-update_zh-TW=設定中新增堅果雲分頁，可透過 WebDAV 手動備份已儲存的啟動器 INI 設定。
-update_en-US=The new Nutstore tab backs up the saved launcher INI file to a cloud folder using WebDAV.
+﻿latest=3.8.4
+url=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.4.7z
+url_x64=https://raw.githubusercontent.com/ronghuaxueleng/my-chrome/master/release/MyChrome_v3.8.4_x64.7z
+sha256=31A7E951986FC3D78543992CDC6CF012F225E516C1B96EFA1D81E981105D9A16
+sha256_x64=40D41311B94772B30EDD4BB0788B3A1FEC8EEDA0DAC1751D21F79413CDA3EA45
+update=修复 Stable、Beta、Dev、Canary 查询更新失败的问题，Chromium 现按所选位数下载。旧版新浪源自动改用 Google 官方源。
+update_zh-TW=修正 Stable、Beta、Dev、Canary 查詢更新失敗的問題，Chromium 現依所選位元版本下載。舊版新浪來源自動改用 Google 官方來源。
+update_en-US=Fixed update checks for Stable, Beta, Dev and Canary. Chromium now uses the selected architecture. Existing Sina configurations use Google servers.

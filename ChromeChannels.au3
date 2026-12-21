@@ -1,0 +1,117 @@
+#include-once
+#include <WinAPISys.au3>
+#include "WinHttp.au3"
+
+; Omaha needs major.minor.build.revision. A numeric "10.0" loses both the minor and build.
+Func ChromeWindowsVersion()
+	Local $os = DllStructCreate($tagOSVERSIONINFO)
+	DllStructSetData($os, "OSVersionInfoSize", DllStructGetSize($os))
+	Local $result = DllCall("ntdll.dll", "long", "RtlGetVersion", "struct*", $os)
+	If @error Or $result[0] <> 0 Then $os = _WinAPI_GetVersionEx()
+	If Not IsDllStruct($os) Then Return ""
+	Return $os.MajorVersion & "." & $os.MinorVersion & "." & $os.BuildNumber & ".0"
+EndFunc
+
+Func ChromeUpdateRequest($channel, $arch, ByRef $appId)
+	Local $ap = "", $version = ChromeWindowsVersion()
+	If $version = "" Then Return ""
+	$appId = "{8A69D345-D564-463C-AFF1-A69D9E530F96}"
+	Switch $channel
+		Case "Stable"
+			If $arch = "x64" Then $ap = "x64-stable-multi-chrome"
+		Case "Beta"
+			$ap = ($arch = "x64") ? "x64-beta-multi-chrome" : "1.1-beta"
+		Case "Dev"
+			$ap = ($arch = "x64") ? "x64-dev-statsdef_1" : "2.0-dev"
+		Case "Canary"
+			$appId = "{4EA16AC7-FD5A-47C3-875B-DBF4A2008C20}"
+			If $arch = "x64" Then $ap = "x64-canary"
+		Case Else
+			Return ""
+	EndSwitch
+
+	; Request the complete installer even when switching from a newer channel.
+	Return '<?xml version="1.0" encoding="UTF-8"?>' & _
+			'<request protocol="3.0" version="1.3.32.7" ismachine="0" installsource="update3web-ondemand" dedup="cr">' & _
+			'<os platform="win" version="' & $version & '" sp="" arch="' & $arch & '"/>' & _
+			'<app appid="' & $appId & '" version="0.0.0.0" ap="' & $ap & '" lang="zh-CN"><updatecheck/></app></request>'
+EndFunc
+
+Func ChromiumSnapshotBase($arch, $alternate = False)
+	Local $base = "https://storage.googleapis.com/chromium-browser-snapshots/"
+	If $alternate Then $base = "https://chromium-browser-snapshots.storage.googleapis.com/"
+	If $arch = "x86" Then Return $base & "Win/"
+	Return $base & "Win_x64/"
+EndFunc
+
+Func ParseChromiumSnapshot($body, $arch, $alternate, ByRef $version, ByRef $urls)
+	$version = ""
+	$urls = ""
+	Local $revision = StringStripWS($body, 3)
+	If Not StringRegExp($revision, '^[1-9]\d*\z') Then Return ""
+	Local $file = $revision & "/mini_installer.exe"
+	$urls = ChromiumSnapshotBase($arch, $alternate) & $file & " " & ChromiumSnapshotBase($arch, Not $alternate) & $file
+	$version = $revision
+	Return "ok"
+EndFunc
+
+Func ReadChromeUpdate($session, $host, $path, $data, ByRef $status)
+	$status = 0
+	Local $connection = _WinHttpConnect($session, $host, $INTERNET_DEFAULT_HTTPS_PORT)
+	If Not $connection Then Return ""
+	Local $method = ($data = "") ? "GET" : "POST", $body = ""
+	Local $request = _WinHttpOpenRequest($connection, $method, $path, Default, Default, Default, $WINHTTP_FLAG_SECURE)
+	If $request Then
+		If $method = "POST" Then _WinHttpAddRequestHeaders($request, "Content-Type: text/xml")
+		If _WinHttpSendRequest($request, Default, $data) And _WinHttpReceiveResponse($request) Then
+			$status = Number(_WinHttpQueryHeaders($request, $WINHTTP_QUERY_STATUS_CODE))
+			If $status = 200 Then $body = _WinHttpSimpleReadData($request, 1)
+		EndIf
+		_WinHttpCloseHandle($request)
+	EndIf
+	_WinHttpCloseHandle($connection)
+	Return $body
+EndFunc
+
+; Only pair a full installer with the URLs from the requested app's update check.
+Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls)
+	$version = ""
+	$urls = ""
+	Local $doc = ObjCreate("Msxml2.DOMDocument.6.0")
+	If Not IsObj($doc) Then Return ""
+	$doc.async = False
+	$doc.resolveExternals = False
+	$doc.setProperty("ProhibitDTD", True)
+	If Not $doc.loadXML($body) Then Return ""
+
+	Local $check = $doc.selectSingleNode('/response/app[@appid="' & $appId & '" and @status="ok"]/updatecheck')
+	If Not IsObj($check) Then Return ""
+	Local $status = $check.getAttribute("status")
+	If $status = "noupdate" Then Return "noupdate"
+	If $status <> "ok" Then Return ""
+
+	Local $manifest = $check.selectSingleNode("manifest")
+	If Not IsObj($manifest) Then Return ""
+	Local $latest = $manifest.getAttribute("version")
+	If Not StringRegExp($latest, '^\d+\.\d+\.\d+\.\d+\z') Then Return ""
+	Local $name = ""
+	For $package In $manifest.selectNodes("packages/package")
+		Local $file = $package.getAttribute("name")
+		If StringRegExp($file, '(?i)^[a-z0-9_.-]+\.exe\z') Then
+			$name = $file
+			ExitLoop
+		EndIf
+	Next
+	If $name = "" Then Return ""
+
+	For $url In $check.selectNodes("urls/url")
+		Local $base = $url.getAttribute("codebase")
+		If Not StringRegExp($base, '(?i)^https://[a-z0-9.-]+/[a-z0-9._~%/-]*\z') Then ContinueLoop
+		If StringRight($base, 1) <> "/" Then $base &= "/"
+		$urls &= " " & $base & $name
+	Next
+	If $urls = "" Then Return ""
+	$urls = StringTrimLeft($urls, 1)
+	$version = $latest
+	Return "ok"
+EndFunc

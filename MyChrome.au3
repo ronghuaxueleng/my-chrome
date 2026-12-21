@@ -4,15 +4,15 @@
 #AutoIt3Wrapper_Compile_Both=y
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_Res_Description=Google Chrome Portable
-#AutoIt3Wrapper_Res_Fileversion=3.8.3.0
+#AutoIt3Wrapper_Res_Fileversion=3.8.4.0
 #AutoIt3Wrapper_Res_LegalCopyright=甲壳虫<jdchenjian@gmail.com>
 #AutoIt3Wrapper_Res_Language=1033
 #AutoIt3Wrapper_AU3Check_Parameters=-q
 #AutoIt3Wrapper_Run_Au3Stripper=y
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
-#pragma compile(FileVersion, 3.8.3.0)
-#pragma compile(ProductVersion, 3.8.3)
+#pragma compile(FileVersion, 3.8.4.0)
+#pragma compile(ProductVersion, 3.8.4)
 #pragma compile(FileDescription, Google Chrome Portable)
 #pragma compile(LegalCopyright, 甲壳虫<jdchenjian@gmail.com>)
 
@@ -35,9 +35,10 @@
 #include "WinHttp.au3" ; http://www.autoitscript.com/forum/topic/84133-winhttp-functions/
 #include "AppUserModelId.au3"
 #include "AppMute.au3"
+#include "ChromeChannels.au3"
 
 Global $WinVersion = _WinAPI_GetVersion()
-Global Const $AppVersion = "3.8.3" ; MyChrome version
+Global Const $AppVersion = "3.8.4" ; MyChrome version
 Global $AppName = StringRegExpReplace(@ScriptName, "\.[^.]*$", "")
 Global $inifile = @ScriptDir & "\" & $AppName & ".ini"
 Global $Language = IniRead($inifile, "Settings", "Language", "Auto")
@@ -60,7 +61,7 @@ Opt("WinTitleMatchMode", 4)
 
 Global $FirstRun = 0, $ChromePath, $ChromeDir, $ChromeExe, $UserDataDir, $Params
 Global $CacheDir, $CacheSize, $PortableParam
-Global $ChromeSource = "Google", $get_latest_chrome_ver = "get_latest_chrome_ver"
+Global Const $ChromeSource = "Google"
 Global $LastCheckUpdate, $UpdateInterval, $Channel, $IsUpdating = 0, $x86 = 0
 Global $AppUpdate, $AppUpdateLastCheck
 Global $RunInBackground, $ExApp, $ExAppAutoExit, $ExApp2, $AppPID_Browser, $ExAppPID
@@ -84,7 +85,7 @@ Global $hRunInBackground, $hLanguage, $hExApp, $hExAppAutoExit, $hExApp2
 Global $hBosskey, $hBosskeyM, $hBosskeyM1, $hBosskeyM2, $hWndProc, $hHide2Tray
 Global $hKeepLastTab, $hDoubleClick2CloseTab, $hRightClick2CloseTab, $hMouse2SwitchTab
 
-Global $ChromeFileVersion, $ChromeLastChange, $LatestChromeVer, $LatestChromeUrls, $SelectedUrl
+Global $ChromeFileVersion, $ChromeLastChange, $LatestChromeVer, $LatestChromeUrls, $SelectedUrl, $hUrlWindow
 Global $DefaultChromeDir, $DefaultChromeVer, $DefaultUserDataDir
 Global $TrayTipProgress = 0
 Global $iThreadPid, $DownloadThreads
@@ -180,12 +181,6 @@ $CacheDir = IniRead($inifile, "Settings", "CacheDir", "")
 $CacheSize = IniRead($inifile, "Settings", "CacheSize", 0) * 1
 $Channel = IniRead($inifile, "Settings", "Channel", "Stable")
 $x86 = IniRead($inifile, "Settings", "x86", 0) * 1
-$ChromeSource = IniRead($inifile, "Settings", "ChromeSource", "Google")
-If $ChromeSource = "sina.com.cn" Then
-	$get_latest_chrome_ver = "get_latest_chrome_ver_sina"
-Else
-	$get_latest_chrome_ver = "get_latest_chrome_ver"
-EndIf
 $LastCheckUpdate = IniRead($inifile, "Settings", "LastCheckUpdate", "2016/05/01 00:00:00")
 $UpdateInterval = IniRead($inifile, "Settings", "UpdateInterval", 24) * 1
 $ProxyType = IniRead($inifile, "Settings", "ProxyType", "SYSTEM")
@@ -437,7 +432,6 @@ EndIf
 If 0 Then
 	; put functions here to prevent these functions from being stripped
 	get_latest_chrome_ver("Stable")
-	get_latest_chrome_ver_sina("Stable")
 	download_chrome("", "")
 EndIf
 Exit
@@ -1304,7 +1298,7 @@ Func Settings()
 
 	$LangChromeSourceSys = lang("GUI", "ChromeSourceSys", '从系统中提取')
 	$LangChromeSourceInstaller = lang("GUI", "ChromeSourceInstaller", '从离线安装包提取')
-	GUICtrlSetData(-1, "Google|sina.com.cn|" & $LangChromeSourceSys & "|" & $LangChromeSourceInstaller, $ChromeSource)
+	GUICtrlSetData(-1, $ChromeSource & "|" & $LangChromeSourceSys & "|" & $LangChromeSourceInstaller, $ChromeSource)
 	GUICtrlSetOnEvent(-1, "GUI_EventChromeSource")
 
 	GUICtrlCreateLabel(lang("GUI", "Channel", '分支：'), 20, 174, 80, 20)
@@ -1583,7 +1577,7 @@ Func Settings()
 	EndIf
 
 	GUISetState(@SW_SHOW)
-	AdlibRegister("GUI_ShowLatestChromeVer", 10)
+	GUI_ShowLatestChromeVer()
 
 	While Not $SettingsOK
 		Sleep(100)
@@ -1804,7 +1798,7 @@ Func GUI_Eventx86()
 	Else
 		$x86 = 0
 	EndIf
-	AdlibRegister("GUI_ShowLatestChromeVer", 10)
+	GUI_ShowLatestChromeVer()
 EndFunc   ;==>GUI_Eventx86
 
 Func GUI_AddExApp()
@@ -1889,9 +1883,8 @@ EndFunc
 Func GUI_SettingsOK()
 	GUI_SettingsApply()
 	If @error Or $IsUpdating Then Return
-	If ProcessExists($iThreadPid) Then
-		ProcessClose($iThreadPid)
-	EndIf
+	StopChromeVersionCheck()
+	GUI_ShowUrlExit()
 	$SettingsOK = 1
 EndFunc   ;==>GUI_SettingsOK
 
@@ -1926,7 +1919,6 @@ Func GUI_SettingsApply()
 	Else
 		$x86 = 0
 	EndIf
-	$ChromeSource = GUICtrlRead($hChromeSource)
 	$UserDataDir = RelativePath(GUICtrlRead($hUserDataDir))
 	Local $CopyData = GUICtrlRead($hCopyData)
 
@@ -2112,7 +2104,7 @@ EndFunc   ;==>GUI_SettingsApply
 Func GUI_CheckChrome()
 	Global $Channel = GUICtrlRead($hChannel)
 	GUI_CheckChromeInSystem($Channel)
-	AdlibRegister("GUI_ShowLatestChromeVer", 10)
+	GUI_ShowLatestChromeVer()
 EndFunc   ;==>GUI_CheckChrome
 
 Func GUI_CheckChromeInSystem($Channel)
@@ -2191,57 +2183,60 @@ Func FindChromeVer($dir)
 	Return $version
 EndFunc   ;==>FindChromeVer
 
-Func GUI_ShowLatestChromeVer()
-	AdlibUnRegister("GUI_ShowLatestChromeVer")
-	If $IsUpdating Then Return
-	If ProcessExists($iThreadPid) Then
-		_KillThread($iThreadPid)
-	EndIf
-
-	Local $aDlInfo[6]
-	Local $ResponseTimer
-
-	GUI_SetProxy()
+Func StartChromeVersionCheck($channel)
 	$LatestChromeVer = ""
 	$LatestChromeUrls = ""
-	$error = ""
-	GUICtrlSetData($hLatestChromeVer, "")
-
 	_SetVar("DLInfo", "|||||")
 	_SetVar("ResponseTimer", _NowCalc())
-	If $ProxyType = "DIRECT" Or Not $ProxySever Then
-		$iThreadPid = _StartThread(@ScriptFullPath, $get_latest_chrome_ver, $Channel, $x86, $inifile)
-	Else
-		$iThreadPid = _StartThread(@ScriptFullPath, $get_latest_chrome_ver, $Channel, $x86, $inifile, _
-				'HTTP:' & $ProxySever & ':' & $ProxyPort)
-	EndIf
+	Local $proxy = ""
+	If $ProxyType <> "DIRECT" And $ProxySever Then $proxy = "HTTP:" & $ProxySever & ":" & $ProxyPort
+	$iThreadPid = _StartThread(@ScriptFullPath, "get_latest_chrome_ver", $channel, $x86, $inifile, $proxy)
+EndFunc
 
-	While 1
-		$ResponseTimer = _GetVar("ResponseTimer")
-		$aDlInfo = StringSplit(_GetVar("DLInfo"), "|", 2)
-		If UBound($aDlInfo) >= 6 Then
-			_GUICtrlStatusBar_SetText($hStausbar, $aDlInfo[5])
-			If $aDlInfo[2] Then ExitLoop
+Func ChromeVersionCheckDone(ByRef $error)
+	Local $running = ProcessExists($iThreadPid)
+	Local $info = StringSplit(_GetVar("DLInfo"), "|", 2)
+	If UBound($info) >= 6 Then
+		If IsHWnd($hSettings) Then _GUICtrlStatusBar_SetText($hStausbar, $info[5])
+		If $info[2] Then
+			If $info[3] Then
+				$LatestChromeVer = $info[0]
+				$LatestChromeUrls = $info[1]
+			Else
+				$error = $info[5]
+			EndIf
+			Return True
 		EndIf
-
-		If Not ProcessExists($iThreadPid) Or _DateDiff("s", $ResponseTimer, _NowCalc()) > 30 Then
-			$error = lang("GUI", "NoResponse", '进程意外中止或无响应')
-			ExitLoop
-		EndIf
-		Sleep(100)
-	WEnd
-	_KillThread($iThreadPid)
-	If $aDlInfo[3] Then
-		$LatestChromeVer = $aDlInfo[0]
-		$LatestChromeUrls = $aDlInfo[1]
-	Else
-		If $aDlInfo[4] Then
-			$error = $aDlInfo[5]
-		EndIf
-		_GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "GetUpdateInfoFailed", '获取 Chrome 更新信息失败') & ' ' & $error)
 	EndIf
-	GUICtrlSetData($hLatestChromeVer, $LatestChromeVer)
+	If $running And _DateDiff("s", _GetVar("ResponseTimer"), _NowCalc()) <= 30 Then Return False
+	$error = lang("Update", "NoResponse", "进程意外中止或无响应")
+	Return True
+EndFunc
+
+Func StopChromeVersionCheck()
+	AdlibUnRegister("GUI_PollChromeVersion")
+	If $iThreadPid And ProcessExists($iThreadPid) Then ProcessClose($iThreadPid)
+	$iThreadPid = 0
+EndFunc
+
+Func GUI_ShowLatestChromeVer()
+	If $IsUpdating Then Return
+	StopChromeVersionCheck()
+	GUI_ShowUrlExit()
+	$SelectedUrl = ""
+	GUICtrlSetData($hLatestChromeVer, "")
+	GUI_SetProxy()
+	StartChromeVersionCheck($Channel)
+	AdlibRegister("GUI_PollChromeVersion", 100)
 EndFunc   ;==>GUI_ShowLatestChromeVer
+
+Func GUI_PollChromeVersion()
+	Local $error
+	If Not ChromeVersionCheckDone($error) Then Return
+	StopChromeVersionCheck()
+	If $error Then _GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "GetUpdateInfoFailed", "获取 Chrome 更新信息失败") & " " & $error)
+	GUICtrlSetData($hLatestChromeVer, $LatestChromeVer)
+EndFunc
 
 ; 打开网站
 Func OpenWebsite()
@@ -2251,7 +2246,8 @@ EndFunc   ;==>OpenWebsite
 ;~ 显示下载地址
 Func GUI_ShowUrl()
 	If $LatestChromeUrls <> "" Then
-		Local $hGUI = GUICreate("MyChrome", 500, 260)
+		GUI_ShowUrlExit()
+		$hUrlWindow = GUICreate("MyChrome", 500, 260, -1, -1, -1, -1, $hSettings)
 		GUISetOnEvent($GUI_EVENT_CLOSE, "GUI_ShowUrlExit")
 		GUICtrlCreateLabel(lang("GUI", "UpdateUrlTips", '选择链接可下载或复制到剪贴板'), 10, 10)
 		$hUrlList = GUICtrlCreateList("", 10, 40, 480, 170, BitOR($WS_BORDER, $WS_VSCROLL))
@@ -2263,11 +2259,12 @@ Func GUI_ShowUrl()
 		If $IsUpdating Then
 			GUICtrlSetState(-1, $GUI_DISABLE)
 		EndIf
-		GUISetState(@SW_SHOW, $hGUI)
+		GUISetState(@SW_SHOW, $hUrlWindow)
 	EndIf
 EndFunc   ;==>GUI_ShowUrl
 Func GUI_ShowUrlExit()
-	GUIDelete(@GUI_WinHandle)
+	If IsHWnd($hUrlWindow) Then GUIDelete($hUrlWindow)
+	$hUrlWindow = 0
 EndFunc   ;==>GUI_ShowUrlExit
 Func GUI_CopyUrl()
 	Local $url = GUICtrlRead($hUrlList)
@@ -2278,7 +2275,6 @@ EndFunc   ;==>GUI_CopyUrl
 Func GUI_DownloadUrl()
 	$SelectedUrl = GUICtrlRead($hUrlList)
 	If $SelectedUrl = "" Then Return
-	GUIDelete(@GUI_WinHandle)
 	GUI_Start_End_ChromeUpdate()
 EndFunc   ;==>GUI_DownloadUrl
 
@@ -2306,13 +2302,7 @@ Func GUI_EventChromeSource()
 		EndIf
 		_GUICtrlComboBox_SelectString($hChromeSource, $ChromeSource)
 	Else
-		$ChromeSource = $source
-		If $ChromeSource = "sina.com.cn" Then
-			$get_latest_chrome_ver = "get_latest_chrome_ver_sina"
-		Else
-			$get_latest_chrome_ver = "get_latest_chrome_ver"
-		EndIf
-		AdlibRegister("GUI_ShowLatestChromeVer", 10)
+		GUI_ShowLatestChromeVer()
 	EndIf
 EndFunc   ;==>GUI_EventChromeSource
 
@@ -2330,7 +2320,11 @@ EndFunc   ;==>GUI_CheckThreadsNum
 Func GUI_Start_End_ChromeUpdate()
 	If Not $IsUpdating Then
 		$IsUpdating = 1
-		_KillThread($iThreadPid)
+		StopChromeVersionCheck()
+		GUI_ShowUrlExit()
+		GUICtrlSetState($hChannel, $GUI_DISABLE)
+		GUICtrlSetState($hx86, $GUI_DISABLE)
+		GUICtrlSetState($hChromeSource, $GUI_DISABLE)
 		AdlibRegister("GUI_CheckChromeUpdate", 10)
 	ElseIf MsgBox(292, "MyChrome", lang("GUI", "ConfirmUpdate", '确定要取消浏览器更新吗？'), 0, $hSettings) = 6 Then
 		$IsUpdating = 0
@@ -2386,66 +2380,25 @@ Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 	EndIf
 
 	$IsUpdating = 1
-	Local $msg, $error, $ResponseTimer, $aDlInfo[6]
-	If Not $LatestChromeVer Then
+	Local $msg, $error
+	If Not IsHWnd($hSettings) Or Not $LatestChromeVer Then
 		Do
-			$LatestChromeVer = ""
-			$LatestChromeUrls = ""
 			$error = ""
-			_SetVar("DLInfo", "|||||")
-			$ResponseTimer = _NowCalc()
-			_SetVar("ResponseTimer", $ResponseTimer)
-			If $ProxyType = "DIRECT" Or Not $ProxySever Then
-				$iThreadPid = _StartThread(@ScriptFullPath, $get_latest_chrome_ver, $Channel, $x86, $inifile)
-			Else
-				$iThreadPid = _StartThread(@ScriptFullPath, $get_latest_chrome_ver, $Channel, $x86, $inifile, _
-						'HTTP:' & $ProxySever & ':' & $ProxyPort)
-			EndIf
-
-			While 1
-				$ResponseTimer = _GetVar("ResponseTimer")
-				$aDlInfo = StringSplit(_GetVar("DLInfo"), "|", 2)
-				If UBound($aDlInfo) >= 6 Then
-					If IsHWnd($hSettings) Then
-						_GUICtrlStatusBar_SetText($hStausbar, $aDlInfo[5])
-					EndIf
-					If $aDlInfo[2] Then ExitLoop ; complete
-				EndIf
-
-				If Not ProcessExists($iThreadPid) Or _DateDiff("s", $ResponseTimer, _NowCalc()) > 30 Then
-					$error = lang("Update", "NoResponse", '进程意外中止或无响应')
-					ExitLoop
-				EndIf
-				If Not $IsUpdating Then
-					ExitLoop 2 ; 手动停止更新
-				EndIf
+			StartChromeVersionCheck($Channel)
+			While $IsUpdating And Not ChromeVersionCheckDone($error)
 				Sleep(100)
 			WEnd
-			_KillThread($iThreadPid)
-			If $aDlInfo[3] Then
-				$LatestChromeVer = $aDlInfo[0]
-				$LatestChromeUrls = $aDlInfo[1]
-			Else
-				If $aDlInfo[4] Then
-					$error = $aDlInfo[5]
-				EndIf
-				If IsHWnd($hSettings) Then
-					_GUICtrlStatusBar_SetText($hStausbar, lang("GUI", "GetUpdateInfoFailed", '获取 Chrome 更新信息失败') & " " & $error)
-				EndIf
-			EndIf
-
+			StopChromeVersionCheck()
+			If Not $IsUpdating Or Not IsHWnd($hSettings) Then ExitLoop
 			If Not $LatestChromeVer Then
-				If Not IsHWnd($hSettings) Then ExitLoop
 				$msg = MsgBox(16 + 5, "MyChrome", lang("GUI", "GetUpdateInfoFailed", '获取 Chrome 更新信息失败') & "！" & @CRLF & _
 						$error, 0, $hSettings)
 			EndIf
 		Until $LatestChromeVer Or $msg = 2 ; Cancel
-		If $LatestChromeVer And IsHWnd($hSettings) Then
-			GUICtrlSetData($hLatestChromeVer, $LatestChromeVer)
-		EndIf
+		If $LatestChromeVer And IsHWnd($hSettings) Then GUICtrlSetData($hLatestChromeVer, $LatestChromeVer)
 	EndIf
 
-	If Not $LatestChromeVer Then
+	If Not $IsUpdating Or Not $LatestChromeVer Then
 		EndUpdate()
 		Return
 	EndIf
@@ -2591,255 +2544,63 @@ Func CancelUpdate()
 	EndIf
 EndFunc   ;==>CancelUpdate
 
-Func get_latest_chrome_ver_sina($Channel, $x86 = 0, $inifile = "", $Proxy = "")
-	Local $LatestVer, $LatestUrls
-	Local $OSArch = StringLower(@OSArch)
-	$x86 = $x86 * 1
-	AdlibRegister("ResetTimer", 1000) ; 定时向父进程发送时间信息（响应信息）
-	Local $sProxy
-	If StringInStr($Proxy, "HTTP:") == 1 Then ; support HTTP only
-		$arr = StringSplit($Proxy, ":", 2)
-		$ProxySever = $arr[1]
-		$ProxyPort = $arr[2]
-		$sProxy = $ProxySever & ":" & $ProxyPort
-	EndIf
-
-	#cs
-		http://down.tech.sina.com.cn/page/40975.html
-		http://down.tech.sina.com.cn/download/d_load.php?d_id=40975&down_id=9
-		stable: down_id=9 / dwon_id=10
-		beta: down_id=7 / dwon_id=8
-		DEV: down_id=5 / dwon_id=6
-	#ce
-	Local $down_id, $need_x86
-	If $x86 Or $OSArch = "x86" Or VersionCompare($WinVersion, "6.1") < 0 Then
-		$need_x86 = True
-	EndIf
-	Switch $Channel
-		Case "Stable"
-			If $need_x86 Then
-				$down_id = 9
-			Else
-				$down_id = 10
-			EndIf
-		Case "Beta"
-			If $need_x86 Then
-				$down_id = 7
-			Else
-				$down_id = 8
-			EndIf
-		Case "Dev"
-			If $need_x86 Then
-				$down_id = 5
-			Else
-				$down_id = 6
-			EndIf
-		Case Else
-			_SetVar("DLInfo", '||1||1|' & lang("Update", "ChanelNotExists", '新浪没有该分支的更新信息：') & $Channel)
-			Return
-	EndSwitch
-
-	Local $hHTTPOpen, $hConnect, $hRequest, $error
-	If Not $sProxy Then
-		$hHTTPOpen = _WinHttpOpen($UserAgent)
-	Else
-		$hHTTPOpen = _WinHttpOpen($UserAgent, $WINHTTP_ACCESS_TYPE_NAMED_PROXY, $sProxy, "localhost")
-	EndIf
-	_WinHttpSetTimeouts($hHTTPOpen, 0, 3000, 3000, 3000)
-
-	$LangGetChromeChances = lang("Update", "GetChromeChances", '从服务器获取 %s 更新信息... 第 %d 次尝试')
-	$LangNoServerResp = lang("Update", "NoServerResp", '服务器无响应')
-	$LangParseInfoFailed = lang("Update", "ParseInfoFailed", '服务器返回的更新信息无法解析')
-	For $i = 1 To 3
-		_SetVar("DLInfo", '|||||' & StringFormat($LangGetChromeChances, "Chrome", $i))
-
-		$hConnect = _WinHttpConnect($hHTTPOpen, "http://down.tech.sina.com.cn")
-		$hRequest = _WinHttpSimpleSendRequest($hConnect, "GET", "/download/d_load.php?d_id=40975&down_id=" & $down_id)
-		_WinHttpReceiveResponse($hRequest)
-		$LatestUrls = _WinHttpQueryOption($hRequest, $WINHTTP_OPTION_URL)
-		$error = @error
-		_WinHttpCloseHandle($hRequest)
-		_WinHttpCloseHandle($hConnect)
-
-		If $error Then
-			$error = $LangNoServerResp
-		Else
-			$match = StringRegExp($LatestUrls, '(?i)/(\d+\.\d+\.\d+\.\d+)_chrome\S+\.exe', 1)
-			If @error Then
-				$error = $LangParseInfoFailed
-			Else
-				$LatestVer = $match[0]
-				$error = ""
-				ExitLoop
-			EndIf
-		EndIf
-	Next
-	_WinHttpCloseHandle($hHTTPOpen)
-	If $LatestVer Then
-		$LangUpdateGot = lang("Update", "UpdateGot", '已成功获取 %s 更新信息')
-		_SetVar("DLInfo", $LatestVer & "|" & $LatestUrls & '|1|1||' & StringFormat($LangUpdateGot, "Chrome"))
-	Else
-		_SetVar("DLInfo", "||1||1|" & $error)
-	EndIf
-EndFunc   ;==>get_latest_chrome_ver_sina
-
-#Region get Chrome update info (latest version, urls）
-;~ $aDlInfo[6]
-;~ 0 - Latest Chrome Version
-;~ 1 - Latest Chrome url
-;~ 2 - Set to True if the download is complete, False if the download is still ongoing.
-;~ 3 - True if the download was successful. If this is False then the next data member will be non-zero.
-;~ 4 - The error value for the download. The value itself is arbitrary. Testing that the value is non-zero is sufficient for determining if an error occurred.
-;~ 5 - The extended value for the download. The value is arbitrary and is primarily only useful to the AutoIt developers.
+#Region get Chrome update info
+; DLInfo: version | space-separated URLs | complete | success | error | message
 Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy = "")
-	Local $host, $urlbase, $var, $LatestVer, $LatestUrls
-	Local $http = "https"
-	Local $OSArch = StringLower(@OSArch)
-	$x86 = $x86 * 1
-	AdlibRegister("ResetTimer", 1000) ; 定时向父进程发送时间信息（响应信息）
-
-	Local $sProxy
-	If StringInStr($Proxy, "HTTP:") == 1 Then ; support HTTP only
-		$arr = StringSplit($Proxy, ":", 2)
-		$ProxySever = $arr[1]
-		$ProxyPort = $arr[2]
-		$sProxy = $ProxySever & ":" & $ProxyPort
-	EndIf
-
-	Local $hHTTPOpen, $hConnect, $name, $a, $hRequest, $sHeader, $error
-	If Not $sProxy Then
-		$hHTTPOpen = _WinHttpOpen($UserAgent)
+	AdlibRegister("ResetTimer", 1000)
+	Local $arch = "x64"
+	If Number($x86) Or @OSArch = "X86" Then $arch = "x86"
+	Local $endpoints[2] = ["https://update.googleapis.com/service/update2", "https://tools.google.com/service/update2"]
+	Local $data = "", $appId, $version, $urls, $status, $result
+	If $Channel = "Chromium" Then
+		$endpoints[0] = ChromiumSnapshotBase($arch) & "LAST_CHANGE"
+		$endpoints[1] = ChromiumSnapshotBase($arch, True) & "LAST_CHANGE"
 	Else
-		$hHTTPOpen = _WinHttpOpen($UserAgent, $WINHTTP_ACCESS_TYPE_NAMED_PROXY, $sProxy, "localhost")
-	EndIf
-	_WinHttpSetTimeouts($hHTTPOpen, 0, 3000, 3000, 3000)
-
-	$LangGetChromeChances = lang("Update", "GetChromeChances", '从服务器获取 %s 更新信息... 第 %d 次尝试')
-	$LangNoServerResp = lang("Update", "NoServerResp", '服务器无响应')
-	$LangParseInfoFailed = lang("Update", "ParseInfoFailed", '服务器返回的更新信息无法解析')
-	$LangUpdateGot = lang("Update", "UpdateGot", '已成功获取 %s 更新信息')
-
-	; get latest Chromium developer build
-	If StringInStr($Channel, "Chromium") Then
-		$host = $http & "://storage.googleapis.com"
-		$urlbase = "chromium-browser-snapshots/Win"
-
-		For $i = 1 To 3
-			_SetVar("DLInfo", '|||||' & StringFormat($LangGetChromeChances, "Chromium", $i))
-			$hConnect = _WinHttpConnect($hHTTPOpen, $host)
-			$var = _WinHttpSimpleSSLRequest($hConnect, "GET", $urlbase & "/LAST_CHANGE")
-			$error = @error
-			_WinHttpCloseHandle($hConnect)
-			If $error Then
-				$error = $LangNoServerResp
-			Else
-				If StringIsDigit($var) And $var > 0 Then
-					$LatestVer = $var
-					$LatestUrls = $host & "/" & $urlbase & "/" & $var & "/mini_installer.exe"
-					ExitLoop
-				Else
-					$error = $LangParseInfoFailed
-				EndIf
-			EndIf
-		Next
-		_WinHttpCloseHandle($hHTTPOpen)
-		If $LatestVer Then
-			_SetVar("DLInfo", $LatestVer & "|" & $LatestUrls & '|1|1||' & StringFormat($LangUpdateGot, "Chromium"))
-		Else
-			_SetVar("DLInfo", "||1||1|" & $error)
+		$data = ChromeUpdateRequest($Channel, $arch, $appId)
+		If $data = "" Then
+			_SetVar("DLInfo", "||1||1|" & lang("Update", "InvalidRequest", "请检查浏览器分支和 Windows 版本"))
+			Return
 		EndIf
+	EndIf
+
+	Local $session
+	If StringLeft($Proxy, 5) = "HTTP:" Then
+		$session = _WinHttpOpen($UserAgent, $WINHTTP_ACCESS_TYPE_NAMED_PROXY, StringTrimLeft($Proxy, 5), "localhost")
+	Else
+		$session = _WinHttpOpen($UserAgent)
+	EndIf
+	Local $noResponse = lang("Update", "NoServerResp", "服务器无响应")
+	If Not $session Then
+		_SetVar("DLInfo", "||1||1|" & $noResponse)
 		Return
 	EndIf
-
-	; http://code.google.com/p/omaha/wiki/ServerProtocol
-	Local $need_x86, $appid, $ap, $data, $match
-	If $x86 Or $OSArch = "x86" Then
-		$need_x86 = True
-	EndIf
-	Switch $Channel
-		Case "Stable"
-			$appid = "8A69D345-D564-463C-AFF1-A69D9E530F96"
-			If $need_x86 Then
-				$ap = ""
-				$OSArch = "x86"
-			Else
-				$ap = "x64-stable-multi-chrome"
-			EndIf
-		Case "Beta"
-			$appid = "8A69D345-D564-463C-AFF1-A69D9E530F96"
-			If $need_x86 Then
-				$ap = "1.1-beta"
-				$OSArch = "x86"
-			Else
-				$ap = "x64-beta-multi-chrome"
-			EndIf
-		Case "Dev"
-			$appid = "8A69D345-D564-463C-AFF1-A69D9E530F96"
-			If $need_x86 Then
-				$ap = "2.0-dev"
-				$OSArch = "x86"
-			Else
-				$ap = "x64-dev-statsdef_1"
-			EndIf
-		Case "Canary"
-			$appid = "4EA16AC7-FD5A-47C3-875B-DBF4A2008C20"
-			If $need_x86 Then
-				$ap = ""
-				$OSArch = "x86"
-			Else
-				$ap = "x64-canary"
-			EndIf
-	EndSwitch
-
-	Local $a = MemGetStats()
-	Local $physmemory = Round($a[1]/1024/1024)
-
-	; omaha protocol v3
-	;<?xml version="1.0" encoding="UTF-8"?><request protocol="3.0" version="1.3.32.7" shell_version="1.3.32.7" ismachine="1" installsource="update3web-ondemand" dedup="cr">
-	;<hw physmemory="4" sse="1" sse2="1" sse3="1" ssse3="1" sse41="0" sse42="0" avx="0"/>
-	;<os platform="win" version="10.0.14393.693" sp="" arch="x64"/>
-	;<app appid="{8A69D345-D564-463C-AFF1-A69D9E530F96}" version="" nextversion="" ap="x64-dev-statsdef_1"><updatecheck/></app></request>
-
-	$data = '<?xml version="1.0" encoding="UTF-8"?><request protocol="3.0" version="1.3.32.7" ismachine="0" installsource="update3web-ondemand" dedup="cr">' & _
-			'<hw physmemory="' & $physmemory & '" sse="1" sse2="1" sse3="1" ssse3="1" sse41="0" sse42="0" avx="0"/>' & _
-			'<os platform="win" version="' & $WinVersion & '" sp="' & @OSServicePack & '" arch="' & $OSArch & '"/>' & _
-			'<app appid="{' & $appid & '}" version="" nextversion="" ap="' & $ap & '" lang="zh-CN"><updatecheck/></app></request>'
-
-	For $i = 1 To 3
-		_SetVar("DLInfo", '|||||' & StringFormat($LangGetChromeChances, "Chrome", $i))
-		$hConnect = _WinHttpConnect($hHTTPOpen, "https://tools.google.com")
-		$var = _WinHttpSimpleSSLRequest($hConnect, "POST", "service/update2", Default, $data, "User-Agent: Google Update/1.3.32.7;winhttp;cup-ecdsa")
-		$error = @error
-		_WinHttpCloseHandle($hConnect)
-
-		If $error Then
-			$error = $LangNoServerResp
+	_WinHttpSetTimeouts($session, 5000, 5000, 10000, 10000)
+	Local $getting = lang("Update", "GetChromeChances", "从服务器获取 %s 更新信息... 第 %d 次尝试")
+	Local $error
+	For $i = 0 To UBound($endpoints) - 1
+		_SetVar("DLInfo", "|||||" & StringFormat($getting, $Channel, $i + 1))
+		Local $url = HttpParseUrl($endpoints[$i])
+		Local $body = ReadChromeUpdate($session, $url[0], $url[1], $data, $status)
+		If $status <> 200 Then
+			$error = $noResponse
+			If $status Then $error = "HTTP " & $status
+			ContinueLoop
+		EndIf
+		If $Channel = "Chromium" Then
+			$result = ParseChromiumSnapshot($body, $arch, $i = 1, $version, $urls)
 		Else
-			$match = StringRegExp($var, '(?i)<manifest +version="(.+?)".* name="(.+?)"', 1)
-			If @error Then
-				$error = $LangParseInfoFailed
-			Else
-				$error = ""
-				ExitLoop
-			EndIf
+			$result = ParseChromeUpdate($body, $appId, $version, $urls)
 		EndIf
+		If $result = "ok" Then ExitLoop
+		If $result = "noupdate" Then
+			$error = StringFormat(lang("Update", "NoPackage", "当前系统暂无可用的 %s 安装包"), $Channel)
+			ExitLoop
+		EndIf
+		$error = lang("Update", "ParseInfoFailed", "服务器返回的更新信息无法解析")
 	Next
-	If Not $error Then
-		$version = $match[0]
-		$name = $match[1]
-		$match = StringRegExp($var, '(?i)<url +codebase="(.+?)"', 3)
-		If Not @error Then
-			For $i = 0 To UBound($match) - 1
-				$LatestUrls &= " " & $match[$i] & $name
-			Next
-			$LatestVer = $version
-			$LatestUrls = StringStripWS($LatestUrls, 3)
-		EndIf
-	EndIf
-
-	_WinHttpCloseHandle($hHTTPOpen)
-	If $LatestVer Then
-		_SetVar("DLInfo", $LatestVer & "|" & $LatestUrls & "|1|1||" & StringFormat($LangUpdateGot, "Chrome"))
+	_WinHttpCloseHandle($session)
+	If $version Then
+		_SetVar("DLInfo", $version & "|" & $urls & "|1|1||" & StringFormat(lang("Update", "UpdateGot", "已成功获取 %s 更新信息"), $Channel))
 	Else
 		_SetVar("DLInfo", "||1||1|" & $error)
 	EndIf
@@ -2847,7 +2608,7 @@ EndFunc   ;==>get_latest_chrome_ver
 Func ResetTimer() ; 定时向父进程发送时间信息，告诉父进程：我还活着！
 	_SetVar("ResponseTimer", _NowCalc())
 EndFunc   ;==>ResetTimer
-#EndRegion get Chrome update info (latest version, urls）
+#EndRegion get Chrome update info
 
 #Region DownloadChrome
 ; #FUNCTION# ;===============================================================================
@@ -2890,7 +2651,6 @@ Func download_chrome($urls, $localfile, $DownloadThreads = 3, $inifile = "MyChro
 
 
 	; get valid url
-	$ChromeSource = IniRead($inifile, "Settings", "ChromeSource", "Google")
 	Local $i, $j, $a, $hConnect, $hRequest, $sHeader, $url
 	Local $aUrl = StringSplit($urls, " ")
 	For $j = 1 To 2
@@ -3211,7 +2971,7 @@ Func CreateThread($url, $hHTTPOpen, $range = "")
 		Dim $aHandle[2] = [0, 0]
 		Return SetError(1, 0, $aHandle)
 	EndIf
-	Dim $aHandle[2] = [$hHttpRequest, $hHttpRequest]
+	Dim $aHandle[2] = [$hHttpRequest, $hHttpConnect]
 	Return SetError(0, 0, $aHandle)
 EndFunc   ;==>CreateThread
 
@@ -3293,6 +3053,7 @@ Func EndUpdate()
 	If ProcessExists($iThreadPid) Then
 		_KillThread($iThreadPid)
 	EndIf
+	$iThreadPid = 0
 
 	If $downloadLock Then
 		Local $TempDir = $ChromeDir & "\~update"
@@ -3305,6 +3066,9 @@ Func EndUpdate()
 
 	If IsHWnd($hSettings) Then
 		GUICtrlSetData($hCheckUpdate, lang("GUI", "UpdateNow", '立即更新'))
+		GUICtrlSetState($hChannel, $GUI_ENABLE)
+		GUICtrlSetState($hx86, $GUI_ENABLE)
+		GUICtrlSetState($hChromeSource, $GUI_ENABLE)
 		GUICtrlSetState($hSettingsOK, $GUI_ENABLE)
 		GUICtrlSetState($hSettingsApply, $GUI_ENABLE)
 		$LangSettingsTips = StringFormat(lang("GUI", "SettingsTips", '双击软件目录下的 "%s.vbs" 文件可显示此窗口'), $AppName)

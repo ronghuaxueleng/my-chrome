@@ -1,20 +1,53 @@
 #include "LauncherUpdate.au3"
 #include "PortableProfile.au3"
 #include "Nutstore.au3"
+#include "ChromeChannels.au3"
 
 Global $root = _TempFile(@TempDir, "MyChrome-test-")
 Assert(DirCreate($root), "create temporary directory")
 TestRelease()
 TestBrowser()
+TestChromeChannels()
 TestProfile()
 TestNutstore()
 Assert(DirRemove($root, 1), "clean temporary directory")
-ConsoleWrite("PASS: launcher integrity, browser rollback/retry, profile isolation, Nutstore configuration backup" & @CRLF)
+ConsoleWrite("PASS: launcher integrity, browser rollback/retry, Chrome channels, profile isolation, Nutstore configuration backup" & @CRLF)
 
 Func Assert($ok, $label)
 	If $ok Then Return
 	ConsoleWrite("FAIL: " & $label & " (" & $root & ")" & @CRLF)
 	Exit 1
+EndFunc
+
+Func TestChromeChannels()
+	Local $id, $request = ChromeUpdateRequest("Dev", "x64", $id)
+	Assert(StringRegExp($request, '<os platform="win" version="\d+\.\d+\.\d+\.\d+" sp="" arch="x64"'), "full Windows version")
+	Assert(StringInStr($request, 'ap="x64-dev-statsdef_1"'), "Dev x64")
+	Local $chromeId = $id, $version, $urls
+	Assert(StringInStr(ChromeUpdateRequest("Beta", "x86", $id), 'ap="1.1-beta"'), "Beta x86")
+	Assert(StringInStr(ChromeUpdateRequest("Stable", "x86", $id), 'ap=""'), "Stable x86")
+	Local $canaryId, $canary = ChromeUpdateRequest("Canary", "x64", $canaryId)
+	Assert(StringInStr($canary, 'ap="x64-canary"') And $canaryId <> $chromeId, "Canary app")
+	Assert(ChromeUpdateRequest("unknown", "x64", $id) = "", "reject an unknown channel")
+
+	Local $app = '<response><app status="ok" appid="' & $chromeId & '">'
+	Local $xml = $app & '<updatecheck status="ok"><urls><url codebase="http://dl.google.com/a/"/>' & _
+			'<url codebase="https://dl.google.com/b/"/></urls>' & @LF & '<manifest other="1" version="160.0.1.2">' & _
+			'<actions><action name="ignore.exe"/></actions>' & @LF & '<packages><package name="chrome_installer.exe"/>' & _
+			'</packages></manifest></updatecheck></app></response>'
+	Assert(ParseChromeUpdate($xml, $chromeId, $version, $urls) = "ok", "multiline Omaha XML")
+	Assert($version = "160.0.1.2" And $urls == "https://dl.google.com/b/chrome_installer.exe", "HTTPS installer only")
+	Assert(ParseChromeUpdate($app & '<updatecheck status="noupdate"/></app></response>', $chromeId, $version, $urls) = "noupdate", "no compatible installer")
+	Assert($version = "" And $urls = "", "no stale link after a channel change")
+	Assert(ParseChromeUpdate($xml, $canaryId, $version, $urls) = "", "ignore another app")
+	Assert(ParseChromeUpdate(StringReplace($xml, "https:", "http:"), $chromeId, $version, $urls) = "", "no secure URL")
+	Assert(ParseChromeUpdate("<response>", $chromeId, $version, $urls) = "", "truncated response")
+
+	Assert(ParseChromiumSnapshot("123" & @CRLF, "x64", False, $version, $urls) = "ok", "trim snapshot revision")
+	Assert($version = "123" And StringInStr($urls, "/Win_x64/123/mini_installer.exe"), "Chromium x64")
+	ParseChromiumSnapshot("456", "x86", True, $version, $urls)
+	Assert(StringInStr($urls, "/Win/456/mini_installer.exe") And Not StringInStr($urls, "/Win_x64/"), "Chromium x86")
+	Assert(ParseChromiumSnapshot("45x", "x86", False, $version, $urls) = "", "invalid revision")
 EndFunc
 
 Func TestNutstore()
@@ -42,14 +75,16 @@ Func TestRelease()
 	Assert(ReleaseField($manifest & "sha256=x", "sha256") = "", "duplicate digest")
 	Assert(ReleaseArchiveURL("../3.8.2", "") = "", "invalid version")
 	Assert(StringRight(ReleaseArchiveURL("3.8.2", "_x64"), 10) = "8.2_x64.7z", "architecture")
-	Local $archive = @ScriptDir & "\release\MyChrome_v3.8.1.7z"
-	Local $trusted = "50C8D88EC46A7F690526FDEA8C17A14277224B9044E2014AF0B50924FAFF83B1"
+	Local $release = FileRead(@ScriptDir & "\Update.txt")
+	Local $version = ReleaseField($release, "latest"), $suffix = @AutoItX64 ? "_x64" : ""
+	Local $archive = @ScriptDir & "\release\MyChrome_v" & $version & $suffix & ".7z"
+	Local $trusted = ReleaseField($release, "sha256" & $suffix)
 	Local $unpack = $root & "\unpack", $launcher = $root & "\launcher.exe"
 	DirCreate($unpack)
 	FileWrite($launcher, "previous launcher")
 	Assert(Not InstallLauncherArchive($archive, $hash, $launcher, $unpack) And FileRead($launcher) = "previous launcher", "reject before replacement")
 	Assert(InstallLauncherArchive($archive, $trusted, $launcher, $unpack), "extract and install trusted archive")
-	Assert(FileRead($launcher & ".bak") = "previous launcher" And FileGetVersion($launcher) = "3.8.1.0", "installed executable and backup")
+	Assert(FileRead($launcher & ".bak") = "previous launcher" And FileGetVersion($launcher) = $version & ".0", "installed executable and backup")
 EndFunc
 
 Func TestBrowser()
