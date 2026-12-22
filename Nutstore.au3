@@ -3,6 +3,9 @@
 #include <StringConstants.au3>
 #include <WinAPI.au3>
 #include "WinHttp.au3"
+#include "ChromeChannels.au3"
+#include <File.au3>
+#include <WinAPIFiles.au3>
 
 Global Const $NutstoreHost = "dav.jianguoyun.com"
 Global Const $NutstoreFileError = -1
@@ -79,7 +82,7 @@ Func NutstoreConfigPath($folder, $iniName)
 	Return $path
 EndFunc
 
-Func UploadNutstoreConfig($file, $path, $account, $password, $proxy)
+Func TransferNutstoreConfig($file, $path, $account, $password, $proxy, $restore)
 	Local $session
 	If $proxy = "" Then
 		$session = _WinHttpOpen("MyChrome")
@@ -91,9 +94,13 @@ Func UploadNutstoreConfig($file, $path, $account, $password, $proxy)
 	Local $connection = _WinHttpConnect($session, $NutstoreHost, $INTERNET_DEFAULT_HTTPS_PORT)
 	Local $request, $status = 0
 	If $connection Then
-		$request = _WinHttpOpenRequest($connection, "PUT", $path, Default, Default, Default, BitOR($WINHTTP_FLAG_SECURE, $WINHTTP_FLAG_ESCAPE_DISABLE))
+		$request = _WinHttpOpenRequest($connection, $restore ? "GET" : "PUT", $path, Default, Default, Default, BitOR($WINHTTP_FLAG_SECURE, $WINHTTP_FLAG_ESCAPE_DISABLE))
 		If $request Then
-			$status = NutstorePutFile($request, $file, $account, $password)
+			If $restore Then
+				$status = NutstoreGetFile($request, $file, $account, $password)
+			Else
+				$status = NutstorePutFile($request, $file, $account, $password)
+			EndIf
 			_WinHttpCloseHandle($request)
 		EndIf
 		_WinHttpCloseHandle($connection)
@@ -118,4 +125,49 @@ Func NutstorePutFile($request, $file, $account, $password)
 	If Not _WinHttpWriteData($request, $contents, 1) Or @extended <> $length Then Return 0
 	If Not _WinHttpReceiveResponse($request) Then Return 0
 	Return Number(_WinHttpQueryHeaders($request, $WINHTTP_QUERY_STATUS_CODE))
+EndFunc
+
+; Download to a new file beside the live INI. Do not follow redirects with credentials.
+Func NutstoreGetFile($request, $file, $account, $password)
+	If Not _WinHttpSetOption($request, $WINHTTP_OPTION_REDIRECT_POLICY, $WINHTTP_OPTION_REDIRECT_POLICY_NEVER) Then Return 0
+	If Not _WinHttpSetCredentials($request, $WINHTTP_AUTH_TARGET_SERVER, $WINHTTP_AUTH_SCHEME_BASIC, $account, $password) Then Return 0
+	If Not _WinHttpSendRequest($request) Or Not _WinHttpReceiveResponse($request) Then Return 0
+	Local $status = Number(_WinHttpQueryHeaders($request, $WINHTTP_QUERY_STATUS_CODE))
+	If $status <> 200 Then Return $status
+	Local $length = Number(_WinHttpQueryHeaders($request, $WINHTTP_QUERY_CONTENT_LENGTH))
+	Local $limit = 1024 * 1024, $data = Binary("")
+	If $length > $limit Or FileExists($file) Then Return $NutstoreFileError
+	While True
+		Local $chunk = _WinHttpReadData($request, 2, 16384)
+		If @error = -1 Then ExitLoop
+		If @error Then Return 0
+		$data &= $chunk
+		If BinaryLen($data) > $limit Then Return $NutstoreFileError
+	WEnd
+	If Not BinaryLen($data) Or ($length And BinaryLen($data) <> $length) Then Return $NutstoreFileError
+	Local $handle = FileOpen($file, $FO_BINARY + $FO_OVERWRITE)
+	If $handle = -1 Then Return $NutstoreFileError
+	Local $ok = FileWrite($handle, $data)
+	FileClose($handle)
+	If Not $ok Or FileGetSize($file) <> BinaryLen($data) Then Return $NutstoreFileError
+	Return 200
+EndFunc
+
+Func ValidCloudConfig($file)
+	Local $channel = IniRead($file, "Settings", "Channel", "")
+	Local $target = IniRead($file, "Settings", "TargetVersion", "")
+	Return StringRegExp(IniRead($file, "Settings", "AppVersion", ""), "^\d+(\.\d+){1,3}$") And _
+			StringRegExp($channel, "^(Stable|Beta|Dev|Canary|Chromium)$") And ValidChromeTarget($target) And _
+			($target = "" Or $channel <> "Chromium") And IniRead($file, "Settings", "ChromePath", "") <> "" And _
+			IniRead($file, "Settings", "UserDataDir", "") <> "" And StringRegExp(IniRead($file, "Settings", "DownloadThreads", "3"), "^([1-9]|10)$")
+EndFunc
+
+Func RestoreCloudConfig($file, $candidate)
+	If Not ValidCloudConfig($candidate) Then Return ""
+	Local $dir = StringLeft($file, StringInStr($file, "\", 0, -1))
+	Local $backup = _TempFile($dir, "MyChrome-before-restore-", ".bak")
+	If Not FileCopy($file, $backup) Then Return ""
+	If _WinAPI_MoveFileEx($candidate, $file, $MOVE_FILE_REPLACE_EXISTING) Then Return $backup
+	FileDelete($backup)
+	Return ""
 EndFunc

@@ -86,6 +86,35 @@ Func ParseChromiumSnapshot($body, $arch, $alternate, ByRef $version, ByRef $urls
 	Return "ok"
 EndFunc
 
+Func ChromiumSnapshotDigest($headers)
+	; Google Cloud Storage can return CRC32C and MD5 in separate or combined headers.
+	Local $hash = StringRegExp($headers, '(?im)^x-goog-hash:[ \t]*(?:[^\r\n]*,[ \t]*)?md5=([a-z0-9+/]{22}==)[ \t]*(?=,|\r?$)', 1)
+	If @error Then Return ""
+	Local $bytes = DllStructCreate("byte[16]")
+	Local $result = DllCall("crypt32.dll", "bool", "CryptStringToBinaryW", "wstr", $hash[0], "dword", 0, "dword", 1, _
+			"struct*", $bytes, "dword*", 16, "ptr", 0, "ptr", 0)
+	If @error Or Not $result[0] Or $result[5] <> 16 Then Return ""
+	Return Hex(DllStructGetData($bytes, 1))
+EndFunc
+
+Func ReadChromiumDigest($session, $url)
+	Local $parts = StringRegExp($url, '^https://([^/]+)(/.*)$', 1)
+	If @error Then Return ""
+	Local $connection = _WinHttpConnect($session, $parts[0], $INTERNET_DEFAULT_HTTPS_PORT)
+	If Not $connection Then Return ""
+	Local $request = _WinHttpOpenRequest($connection, "HEAD", $parts[1], Default, Default, Default, $WINHTTP_FLAG_SECURE)
+	Local $digest = ""
+	If $request Then
+		If _WinHttpSetOption($request, $WINHTTP_OPTION_REDIRECT_POLICY, $WINHTTP_OPTION_REDIRECT_POLICY_NEVER) And _
+				_WinHttpSendRequest($request) And _WinHttpReceiveResponse($request) And _WinHttpQueryHeaders($request, $WINHTTP_QUERY_STATUS_CODE) = 200 Then
+			$digest = ChromiumSnapshotDigest(_WinHttpQueryHeaders($request))
+		EndIf
+		_WinHttpCloseHandle($request)
+	EndIf
+	_WinHttpCloseHandle($connection)
+	Return $digest
+EndFunc
+
 Func ReadChromeUpdate($session, $host, $path, $data, ByRef $status)
 	$status = 0
 	Local $connection = _WinHttpConnect($session, $host, $INTERNET_DEFAULT_HTTPS_PORT)
@@ -131,11 +160,10 @@ Func ParseChromeUpdate($body, $appId, ByRef $version, ByRef $urls, ByRef $sha256
 	For $package In $manifest.selectNodes("packages/package")
 		Local $file = $package.getAttribute("name")
 		If StringRegExp($file, '(?i)^[a-z0-9_.-]+\.exe\z') Then
+			If Not IsObj($package.selectSingleNode("@hash_sha256")) Then Return "nohash"
+			$sha256 = $package.getAttribute("hash_sha256")
+			If Not StringRegExp($sha256, '(?i)^[0-9a-f]{64}\z') Then Return "nohash"
 			$name = $file
-			If IsObj($package.selectSingleNode("@hash_sha256")) Then
-				$sha256 = $package.getAttribute("hash_sha256")
-				If Not StringRegExp($sha256, '(?i)^[0-9a-f]{64}\z') Then Return ""
-			EndIf
 			ExitLoop
 		EndIf
 	Next

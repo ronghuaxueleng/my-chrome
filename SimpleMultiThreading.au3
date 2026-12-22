@@ -1,66 +1,88 @@
-#NoTrayIcon
-Global $__hwnd_vars
+#include-once
+#include <AutoItConstants.au3>
+#include <WinAPIProc.au3>
 
-If $cmdline[0] > 0 And $cmdline[1] = "child_thread_by" Then
-	;MsgBox(0, "$CmdLineRaw", $CmdLineRaw )
-	$__hwnd_vars = HWnd($cmdline[2])
-	Local $i, $p = ""
-	For $i = 4 To $cmdline[0]
-		$p &= '"' & $cmdline[$i] & '",'
-	Next
-	$p = StringTrimRight($p, 1)
-	Execute($cmdline[3] & '(' & $p & ')')
-	Exit
-EndIf
+; A private pair of pipes per worker. Only the worker writes progress and
+; only the launcher sends requests. Encode UTF-8 so the console code page
+; cannot alter URLs, localized text or Windows paths.
+Global $iThreadPid = 0, $workerProcess = 0, $workerPending = "", $workerStatus = "|||||", $workerLast
+Global $workerParent = 0, $workerReceiving = False
 
-$__hwnd_vars = GUICreate("main thread")
-GUICtrlCreateEdit("", 0, 0, 350)
-;~ GUISetState(@SW_SHOW)
+Func WorkerSend($message)
+	ConsoleWrite(Hex(StringToBinary($message, 4)) & @LF)
+EndFunc
 
-Func _StartThread($exe, $function, $p1 = "", $p2 = "", $p3 = "", $p4 = "", $p5 = "", $p6 = "", $p7 = "", $p8 = "", $p9 = "", $p10 = "")
-	Local $i, $p, $para
-	For $i = 1 to 10
-		$p = Eval("p" & $i)
-		If StringInStr($p, " ") Then ; 带空格的参数加上引号
-			$p = '"' & $p & '"'
+Func WorkerRequest()
+	Local $line = "", $start = TimerInit()
+	While TimerDiff($start) < 10000 And WinExists($workerParent)
+		$line &= ConsoleRead()
+		If @error Then ExitLoop
+		If StringRight($line, 1) = @LF Then
+			Local $fields = StringSplit(BinaryToString(Binary("0x" & StringStripWS($line, 3)), 4), "|", 2)
+			If UBound($fields) = 5 Then Return $fields
+			ExitLoop
 		EndIf
-		$para &= ' ' & $p
-	Next
-	$para = StringStripWS($para, 3)
+		Sleep(10)
+	WEnd
+	Return SetError(1, 0, 0)
+EndFunc
 
-	If $exe == @ScriptFullPath Or $exe == @ScriptName Then
-		If @Compiled Then
-			Return Run('"' & @AutoItExe & '" child_thread_by ' & $__hwnd_vars & ' ' & $function & ' ' & $para)
-		Else
-			Return Run('"' & @AutoItExe & '" "' & @ScriptFullPath & '" child_thread_by ' & $__hwnd_vars & ' ' & $function & ' ' & $para)
+Func WorkerStart($window, $task, $a, $b, $c, $d, $e = "")
+	WorkerStop()
+	Local $command = '"' & @AutoItExe & '"'
+	If Not @Compiled Then $command &= ' "' & @ScriptFullPath & '"'
+	$workerPending = ""
+	$workerReceiving = False
+	$workerStatus = "|||||"
+	$workerLast = TimerInit()
+	$iThreadPid = Run($command & " --mychrome-worker " & $window & " " & $task, @ScriptDir, @SW_HIDE, BitOR($STDIN_CHILD, $STDOUT_CHILD))
+	If Not $iThreadPid Then Return False
+	$workerProcess = _WinAPI_OpenProcess(BitOR(0x00100000, 0x0001), False, $iThreadPid) ; SYNCHRONIZE | PROCESS_TERMINATE
+	Local $request = Hex(StringToBinary($a & "|" & $b & "|" & $c & "|" & $d & "|" & $e, 4)) & @LF
+	If Not $workerProcess Or StdinWrite($iThreadPid, $request) <> StringLen($request) Then
+		WorkerStop()
+		Return False
+	EndIf
+	Return True
+EndFunc
+
+Func WorkerResume()
+	$workerStatus = "|||||"
+	$workerLast = TimerInit()
+	Return StdinWrite($iThreadPid, "R") = 1
+EndFunc
+
+Func WorkerPoll($deadline = 30000)
+	Local $running = $workerProcess And _WinAPI_WaitForSingleObject($workerProcess, 0) = 258
+	If $iThreadPid Then
+		$workerPending &= StdoutRead($iThreadPid)
+		Local $end = StringInStr($workerPending, @LF)
+		While $end
+			Local $line = StringStripWS(StringLeft($workerPending, $end - 1), 3)
+			$workerPending = StringTrimLeft($workerPending, $end)
+			$workerLast = TimerInit()
+			If $line = "+" Or $line = "-" Then
+				$workerReceiving = ($line = "+")
+			ElseIf $line <> "" Then
+				Local $message = BinaryToString(Binary("0x" & $line), 4)
+				If StringInStr($message, "|", 0, 5) Then $workerStatus = $message
+			EndIf
+			$end = StringInStr($workerPending, @LF)
+		WEnd
+	EndIf
+	Local $alive = $running And ($workerReceiving Or TimerDiff($workerLast) <= $deadline)
+	Return SetError(($running ? 0 : 1), $alive, StringSplit($workerStatus, "|", 2))
+EndFunc
+
+Func WorkerStop()
+	If $workerProcess Then
+		If _WinAPI_WaitForSingleObject($workerProcess, 0) = 258 Then
+			_WinAPI_TerminateProcess($workerProcess)
+			_WinAPI_WaitForSingleObject($workerProcess, 3000)
 		EndIf
-	ElseIf FileExists($exe) Then
-		Return ShellExecute($exe, ' child_thread_by ' & $__hwnd_vars & ' ' & $function & ' ' & $para, "", "open", @SW_HIDE)
+		_WinAPI_CloseHandle($workerProcess)
+		$workerProcess = 0
 	EndIf
-EndFunc
-
-Func _KillThread($thread)
-	If $thread And ProcessExists($thread) Then
-		Run(@ComSpec & ' /c taskkill /PID ' & $thread & ' /T /F', '', @SW_HIDE)
-		Return SetError(Not ProcessExists($thread))
-	EndIf
-EndFunc
-
-Func _SetVar($var, $it = "")
-	Local $text = ControlGetText($__hwnd_vars, "", "Edit1")
-	$text = StringRegExpReplace($text, "(?i)(?m)^" & $var & "=.*$", $var & "=" & $it)
-	If Not @extended Then
-		$text &=  @CRLF & $var & "=" & $it
-	EndIf
-	ControlSetText($__hwnd_vars, "", "Edit1", $text)
-EndFunc
-
-Func _GetVar($var)
-	Local $text = ControlGetText($__hwnd_vars, "", "Edit1")
-	Local $match = StringRegExp($text, "(?i)(?m)^" & $var & "=(.*)$", 1)
-	If Not @error Then
-		Return SetError(0, 0, $match[0])
-	Else
-		Return SetError(1, 0, "")
-	EndIf
+	If $iThreadPid Then StdioClose($iThreadPid)
+	$iThreadPid = 0
 EndFunc

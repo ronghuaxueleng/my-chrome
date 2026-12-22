@@ -36,17 +36,42 @@
 #include "AppUserModelId.au3"
 #include "AppMute.au3"
 #include "ChromeChannels.au3"
+#include "BrowserProcesses.au3"
 
 Global $WinVersion = _WinAPI_GetVersion()
 Global Const $AppVersion = "3.8.7" ; MyChrome version
 Global $AppName = StringRegExpReplace(@ScriptName, "\.[^.]*$", "")
-Global $inifile = @ScriptDir & "\" & $AppName & ".ini"
+#include "LauncherProfiles.au3"
+Global $baseConfig = @ScriptDir & "\" & $AppName
+Global $activeProfile = ActiveProfile($baseConfig)
+Global $inifile = ProfileConfig($baseConfig, $activeProfile)
+Global $cloudName = $AppName & ($activeProfile = "" ? "" : "." & $activeProfile) & ".ini"
 Global $Language = IniRead($inifile, "Settings", "Language", "Auto")
 Global $LangFile = LangCheck()
 Global $ProxyType, $ProxySever, $ProxyPort
 Global $UserAgent = "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 Chrome/56.0.2924.87 Safari/537.36"
 
 #include "SimpleMultiThreading.au3"
+#include "ChromeDownload.au3"
+
+If $CmdLine[0] > 0 And $CmdLine[1] = "--mychrome-worker" Then
+	If $CmdLine[0] <> 3 Then Exit 1
+	$workerParent = HWnd($CmdLine[2])
+	If Not $workerParent Or Not WinExists($workerParent) Then Exit 1
+	Local $request = WorkerRequest()
+	If @error Then Exit 1
+	Switch $CmdLine[3]
+		Case "version"
+			get_latest_chrome_ver($request[0], $request[1], $request[2], $request[3], $request[4])
+		Case "download"
+			download_chrome($request[0], $request[1], $request[2], $request[3], $request[4])
+		Case Else
+			Exit 1
+	EndSwitch
+	Exit
+EndIf
+Global $messageWindow = GUICreate("MyChrome events")
+OnAutoItExitRegister("WorkerStop")
 #include "IAccessible.au3"
 #include "UpdateFiles.au3"
 #include "PortableProfile.au3"
@@ -59,19 +84,8 @@ Opt("TrayOnEventMode", 1)
 Opt("GUIOnEventMode", 1)
 Opt("WinTitleMatchMode", 4)
 
-Global $FirstRun = 0, $ChromePath, $ChromeDir, $ChromeExe, $UserDataDir, $Params
-Global $CacheDir, $CacheSize, $PortableParam
-Global Const $ChromeSource = "Google"
-Global $LastCheckUpdate, $UpdateInterval, $Channel, $TargetVersion, $IsUpdating = 0, $x86 = 0
-Global $AppUpdate, $AppUpdateLastCheck
-Global $RunInBackground, $ExApp, $ExAppAutoExit, $ExApp2, $AppPID_Browser, $ExAppPID
 Global $TaskBarDir = @AppDataDir & "\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
 Global $TaskBarLastChange
-Global $aExApp, $aExApp2, $aExAppPID[2]
-Global $dicKeys, $Bosskey, $BosskeyM, $Hide2Tray
-Global $KeepLastTab
-Global $MouseClick2CloseTab ; LDClick|RClick + MClick
-Global $Mouse2SwitchTab
 Global $CancelAppUpdate
 
 Global $hSettings, $SettingsOK
@@ -90,25 +104,11 @@ Global $hKeepLastTab, $hDoubleClick2CloseTab, $hRightClick2CloseTab, $hMouse2Swi
 Global $ChromeFileVersion, $ChromeLastChange, $LatestChromeVer, $LatestChromeUrls, $LatestChromeHash, $SelectedUrl, $hUrlWindow
 Global $DefaultChromeDir, $DefaultChromeVer, $DefaultUserDataDir
 Global $TrayTipProgress = 0
-Global $iThreadPid, $DownloadThreads
-Global $downloadLock = 0
+Global $downloadLock = 0, $FirstRun = 0, $ChromeDir, $ChromeExe, $PortableParam, $IsUpdating = 0
+Global $AppPID_Browser, $externalJob = 0, $dicKeys
+#include "LauncherSettings.au3"
 
-; Mouse events
-Const $AU3_LCLICK = 0x0400 + 0x1A02
-Const $AU3_LDCLICK = 0x0400 + 0x1A04
-Const $AU3_LDROP = 0x0400 + 0x1A06
-Const $AU3_RCLICK = 0x0400 + 0x1B02
-Const $AU3_RDCLICK = 0x0400 + 0x1B04
-Const $AU3_RDROP = 0x0400 + 0x1B06
-Const $AU3_MCLICK = 0x0400 + 0x1C02
-Const $AU3_MDCLICK = 0x0400 + 0x1C04
-Const $AU3_MDROP = 0x0400 + 0x1C06
-Const $AU3_XCLICK = 0x0400 + 0x1D02
-Const $AU3_XDCLICK = 0x0400 + 0x1D04
-Const $AU3_XDROP = 0x0400 + 0x1D06
-Const $AU3_WHEELUP = 0x0400 + 0x1F02
-Const $AU3_WHEELDOWN = 0x0400 + 0x1F04
-;Const $WH_MOUSE = 7
+
 Global $ChromeIsHidden
 Global $hHookDll, $hHookLib, $hMouseHook
 
@@ -141,77 +141,14 @@ $EnvID &= RegRead("HKLM64\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "Instal
 $EnvID &= DriveGetSerial(@HomeDrive & "\")
 $EnvID = StringTrimLeft(_WinAPI_HashString($EnvID, 0, 16), 2)
 
-If Not FileExists($inifile) Then
-	$FirstRun = 1
-	IniWrite($inifile, "Settings", "AppVersion", $AppVersion)
-	IniWrite($inifile, "Settings", "Language", "Auto")
-	IniWrite($inifile, "Settings", "ChromePath", ".\Chrome\chrome.exe")
-	IniWrite($inifile, "Settings", "UserDataDir", ".\User Data")
-	IniWrite($inifile, "Settings", "CacheDir", "")
-	IniWrite($inifile, "Settings", "CacheSize", 0)
-	IniWrite($inifile, "Settings", "Channel", "Stable")
-	IniWrite($inifile, "Settings", "x86", 0)
-	IniWrite($inifile, "Settings", "ChromeSource", "Google")
-	IniWrite($inifile, "Settings", "LastCheckUpdate", "2016/05/01 00:00:00")
-	IniWrite($inifile, "Settings", "UpdateInterval", 24)
+#include "ManagementGUI.au3"
+#include "DowngradeGUI.au3"
 
-	IniWrite($inifile, "Settings", "ProxyType", "SYSTEM")
-	IniWrite($inifile, "Settings", "UpdateProxy", "")
-	IniWrite($inifile, "Settings", "UpdatePort", "")
-
-	IniWrite($inifile, "Settings", "DownloadThreads", 3)
-	IniWrite($inifile, "Settings", "Params", "")
-	IniWrite($inifile, "Settings", "RunInBackground", 1)
-	IniWrite($inifile, "Settings", "AppUpdate", 1)
-	IniWrite($inifile, "Settings", "AppUpdateLastCheck", "2016/05/01 00:00:00")
-	IniWrite($inifile, "Settings", "CheckDefaultBrowser", 1)
-	IniWrite($inifile, "Settings", "ExApp", "")
-	IniWrite($inifile, "Settings", "ExAppAutoExit", 1)
-	IniWrite($inifile, "Settings", "ExApp2", "")
-	IniWrite($inifile, "Settings", "Bosskey", "!x") ; Alt+x
-	IniWrite($inifile, "Settings", "BosskeyM", $AU3_RDCLICK)
-	IniWrite($inifile, "Settings", "Hide2Tray", 1)
-	IniWrite($inifile, "Settings", "MouseClick2CloseTab", $AU3_LDCLICK)
-	IniWrite($inifile, "Settings", "Mouse2SwitchTab", $AU3_WHEELDOWN & "|" & $AU3_WHEELUP)
-	IniWrite($inifile, "Settings", "KeepLastTab", 0)
+$FirstRun = $AppVersion <> IniRead($inifile, "Settings", "AppVersion", "")
+If Not LoadLauncherSettings($inifile) Then
+	MsgBox(16, "MyChrome", lang("GUI", "SaveSettingsFailed", "无法读取或保存配置，请检查目录权限。") & @CRLF & $inifile)
+	Exit 1
 EndIf
-
-; read ini info
-$ChromePath = IniRead($inifile, "Settings", "ChromePath", ".\Chrome\chrome.exe")
-$UserDataDir = IniRead($inifile, "Settings", "UserDataDir", ".\User Data")
-$CacheDir = IniRead($inifile, "Settings", "CacheDir", "")
-$CacheSize = IniRead($inifile, "Settings", "CacheSize", 0) * 1
-$Channel = IniRead($inifile, "Settings", "Channel", "Stable")
-$TargetVersion = StringStripWS(IniRead($inifile, "Settings", "TargetVersion", ""), 3)
-$x86 = IniRead($inifile, "Settings", "x86", 0) * 1
-$LastCheckUpdate = IniRead($inifile, "Settings", "LastCheckUpdate", "2016/05/01 00:00:00")
-$UpdateInterval = IniRead($inifile, "Settings", "UpdateInterval", 24) * 1
-$ProxyType = IniRead($inifile, "Settings", "ProxyType", "SYSTEM")
-$ProxySever = IniRead($inifile, "Settings", "UpdateProxy", "")
-$ProxyPort = IniRead($inifile, "Settings", "UpdatePort", "")
-$DownloadThreads = IniRead($inifile, "Settings", "DownloadThreads", 3) * 1
-$Params = IniRead($inifile, "Settings", "Params", "")
-$RunInBackground = IniRead($inifile, "Settings", "RunInBackground", 1) * 1
-$AppUpdate = IniRead($inifile, "Settings", "AppUpdate", 1) * 1
-$AppUpdateLastCheck = IniRead($inifile, "Settings", "AppUpdateLastCheck", "2016/05/01 00:00:00")
-$CheckDefaultBrowser = IniRead($inifile, "Settings", "CheckDefaultBrowser", 1) * 1
-$ExApp = IniRead($inifile, "Settings", "ExApp", "")
-$ExAppAutoExit = IniRead($inifile, "Settings", "ExAppAutoExit", 1) * 1
-$ExApp2 = IniRead($inifile, "Settings", "ExApp2", "")
-$Bosskey = IniRead($inifile, "Settings", "Bosskey", "!x")
-$BosskeyM = IniRead($inifile, "Settings", "BosskeyM", $AU3_RDCLICK)
-$Hide2Tray = IniRead($inifile, "Settings", "Hide2Tray", 1) * 1
-$MouseClick2CloseTab = IniRead($inifile, "Settings", "MouseClick2CloseTab", $AU3_LDCLICK)
-$Mouse2SwitchTab = IniRead($inifile, "Settings", "Mouse2SwitchTab", $AU3_WHEELDOWN & "|" & $AU3_WHEELUP)
-$KeepLastTab = IniRead($inifile, "Settings", "KeepLastTab", 0) * 1
-
-
-#Region ========= Deal with old MyChrome =========
-If $AppVersion <> IniRead($inifile, "Settings", "AppVersion", "") Then
-	$FirstRun = 1
-	IniWrite($inifile, "Settings", "AppVersion", $AppVersion)
-EndIf
-#EndRegion ========= Deal with old MyChrome =========
 
 Opt("ExpandEnvStrings", 1)
 EnvSet("APP", @ScriptDir)
@@ -251,16 +188,6 @@ For $i = 1 To $cmdline[0]
 	EndIf
 Next
 
-; $PortableParam = '--no-default-browser-check'
-$PortableParam = '--user-data-dir="' & $UserDataDir & '"'
-If $CacheDir <> "" Then
-	$CacheDir = FullPath($CacheDir)
-	$PortableParam &= ' --disk-cache-dir="' & $CacheDir & '"'
-EndIf
-If $CacheSize <> 0 Then
-	$PortableParam &= ' --disk-cache-size=' & $CacheSize
-EndIf
-
 Local $launchLock = LockDirectory($ChromeDir)
 If Not $launchLock Then
 	MsgBox(48, "MyChrome", lang("Update", "UpdateInProgress", "浏览器正在更新，请稍后重试。"))
@@ -280,54 +207,34 @@ If $TargetVersion <> "" And Not ChromeVersionMatches(ChromePayloadVersion($Chrom
 	Exit 1
 EndIf
 
-; start chrome
-$AppPID_Browser = Run('"' & $ChromePath & '" ' & $PortableParam & ' ' & $Params, $ChromeDir)
+Local $profileLock = LockDirectory($UserDataDir)
+If Not $profileLock Then
+	UnlockDirectory($launchLock)
+	MsgBox(48, "MyChrome", lang("Update", "ProfileInUse", "请先退出正在使用此数据目录的 Chrome。"))
+	Exit 1
+EndIf
+$AppPID_Browser = LaunchWithProfile()
+UnlockDirectory($profileLock)
 UnlockDirectory($launchLock)
+If Not $AppPID_Browser Then Exit 1
 
 FileChangeDir(@ScriptDir)
 CreateSettingsShortcut(@ScriptDir & "\" & $AppName & ".vbs")
 
-; check if another instance of mychrome is running
-If @Compiled Then
-	$list = ProcessList(StringRegExpReplace(@AutoItExe, ".*\\", ""))
-	For $i = 1 To $list[0][0]
-		If $list[$i][1] <> @AutoItPID And GetProcPath($list[$i][1]) = @AutoItExe Then
-			Exit ;exit if another instance of mychrome is running
-		EndIf
-	Next
-EndIf
-
-; Start external apps
-If $ExApp <> "" Then
-	$aExApp = StringSplit($ExApp, "||", 1)
-	ReDim $aExAppPID[$aExApp[0] + 1]
-	$aExAppPID[0] = $aExApp[0]
-	For $i = 1 To $aExApp[0]
-		$match = StringRegExp($aExApp[$i], '^"(.*?)" *(.*)', 1)
-		If @error Then
-			$file = $aExApp[$i]
-			$args = ""
-		Else
-			$file = $match[0]
-			$args = $match[1]
-		EndIf
-		$file = FullPath($file)
-		$aExAppPID[$i] = ProcessExists(StringRegExpReplace($file, '.*\\', ''))
-		If Not $aExAppPID[$i] And FileExists($file) Then
-			$aExAppPID[$i] = ShellExecute($file, $args, StringRegExpReplace($file, '\\[^\\]+$', ''))
-		EndIf
-	Next
-EndIf
+; Only one background controller per launcher configuration.
+Global $controller = LockDirectory($inifile & ".controller", 0)
+If Not $controller Then Exit
+If $ExApp <> "" And $ExAppAutoExit And $RunInBackground Then $externalJob = _WinAPI_CreateJobObject()
+StartExternalApps($ExApp, $externalJob)
 
 If $CheckDefaultBrowser Then
 	CheckDefaultBrowser($ChromePath)
 EndIf
 
-WinWait("[REGEXPCLASS:(?i)Chrome; REGEXPTITLE:\S+]", "", 10) ; wait fo Chrome / Chromium window
-For $i = 1 To 5
+For $i = 1 To 40
 	$hWnd_Browser = GethWndbyPID($AppPID_Browser, "Chrome", "\S+")
-	If $hWnd_Browser Then ExitLoop
-	Sleep(2000)
+	If $hWnd_Browser Or Not ProcessExists($AppPID_Browser) Then ExitLoop
+	Sleep(500)
 Next
 
 Global $AppUserModelId
@@ -365,7 +272,7 @@ If $Bosskey Then
 	HotKeySet($Bosskey, "Bosskey")
 EndIf
 Local $useMouse = $BosskeyM Or $KeepLastTab Or $MouseClick2CloseTab Or $Mouse2SwitchTab
-If $useMouse And $hWnd_Browser Then HookMouse()
+If $useMouse And $hWnd_Browser Then $useMouse = HookMouse()
 If $Bosskey Or $BosskeyM Then
 	OnAutoItExitRegister("ResumeWindows")
 EndIf
@@ -386,8 +293,8 @@ While 1
 	EndIf
 
 	If Not $AppIsRunning Then
-		; check other chrome instance
-		$AppPID_Browser = AppIsRunning($ChromePath)
+		; Other configurations may run the same executable with a different data directory.
+		If Not ProcessExists($AppPID_Browser) Then $AppPID_Browser = BrowserForProfile($UserDataDir, $ChromePath)
 		If Not $AppPID_Browser Then
 			ExitLoop
 		EndIf
@@ -395,7 +302,7 @@ While 1
 		$hWnd_Browser = GethWndbyPID($AppPID_Browser, "Chrome", "\S+")
 	EndIf
 
-	If $useMouse And $hWnd_Browser And Not $hHookDll Then HookMouse()
+	If $useMouse And $hWnd_Browser And Not $hMouseHook Then $useMouse = HookMouse()
 
 	If $TaskBarLastChange Then
 		CheckPinnedPrograms($ChromePath)
@@ -413,44 +320,12 @@ While 1
 	EndIf
 WEnd
 
-If $ExAppAutoExit And $ExApp <> "" Then
-	$cmd = ''
-	For $i = 1 To $aExAppPID[0]
-		If Not $aExAppPID[$i] Then ContinueLoop
-		$cmd &= ' /PID ' & $aExAppPID[$i]
-	Next
-	If $cmd Then
-		$cmd = 'taskkill' & $cmd & ' /T /F'
-		Run(@ComSpec & ' /c ' & $cmd, '', @SW_HIDE)
-	EndIf
+If $externalJob Then
+	_WinAPI_TerminateJobObject($externalJob)
+	_WinAPI_CloseHandle($externalJob)
 EndIf
 
-; Start external apps
-If $ExApp2 <> "" Then
-	$aExApp2 = StringSplit($ExApp2, "||", 1)
-	For $i = 1 To $aExApp2[0]
-		$match = StringRegExp($aExApp2[$i], '^"(.*?)" *(.*)', 1)
-		If @error Then
-			$file = $aExApp2[$i]
-			$args = ""
-		Else
-			$file = $match[0]
-			$args = $match[1]
-		EndIf
-		$file = FullPath($file)
-		If Not ProcessExists(StringRegExpReplace($file, '.*\\', '')) Then
-			If FileExists($file) Then
-				ShellExecute($file, $args, StringRegExpReplace($file, '\\[^\\]+$', ''))
-			EndIf
-		EndIf
-	Next
-EndIf
-
-If 0 Then
-	; put functions here to prevent these functions from being stripped
-	get_latest_chrome_ver("Stable")
-	download_chrome("", "")
-EndIf
+StartExternalApps($ExApp2)
 Exit
 
 ; ==================== auto-exec codes ends ========================
@@ -545,26 +420,35 @@ Func PassMouseEvent($event)
 EndFunc   ;==>PassMouseEvent
 
 Func HookMouse()
-	Local $hookdll, $iPID = 0
-	; A zero thread ID would install a desktop-wide mouse hook during a slow startup.
-	Local $iThread = _WinAPI_GetWindowThreadProcessId($hWnd_Browser, $iPID)
-	If Not $iThread Or $iPID <> $AppPID_Browser Then Return
+	Local $hookdll, $iThread = BrowserMouseThread($hWnd_Browser, $AppPID_Browser)
+	If Not $iThread Then
+		If @error = 1 Then ConsoleWrite("MyChrome: mouse actions require matching launcher and browser architectures." & @CRLF)
+		Return False
+	EndIf
+	; The DLL shares its message destination between all mappings of the same file.
+	Local $hookDir = $ChromeDir
+	If $activeProfile <> "" Then
+		$hookDir = $baseConfig & ".profiles\" & $activeProfile
+		If Not DirCreate($hookDir) Then Return False
+	EndIf
 	If @AutoItX64 Then
-		$hookdll = $ChromeDir & "\hook64.dll"
-		FileInstall("hook64.dll", $hookdll, 1)
+		$hookdll = $hookDir & "\hook64.dll"
+		If Not FileInstall("hook64.dll", $hookdll, 1) Then Return False
 	Else
-		$hookdll = $ChromeDir & "\hook.dll"
-		FileInstall("hook.dll", $hookdll, 1)
+		$hookdll = $hookDir & "\hook.dll"
+		If Not FileInstall("hook.dll", $hookdll, 1) Then Return False
 	EndIf
 
 	$hHookDll = DllOpen($hookdll)
-	If $hHookDll = -1 Then Return
-
-	OnAutoItExitRegister("UnhookMouse")
+	If $hHookDll = -1 Then Return False
 	$hHookLib = _WinAPI_LoadLibrary($hookdll)
-	$mouseHOOKproc = _WinAPI_GetProcAddress($hHookLib, "MouseProc")
-	If Not $mouseHOOKproc Then Return
-	$hMouseHook = _WinAPI_SetWindowsHookEx($WH_MOUSE, $mouseHOOKproc, $hHookLib, $iThread)
+	Local $mouseHOOKproc = _WinAPI_GetProcAddress($hHookLib, "MouseProc")
+	If $mouseHOOKproc Then $hMouseHook = _WinAPI_SetWindowsHookEx($WH_MOUSE, $mouseHOOKproc, $hHookLib, $iThread)
+	If Not $hMouseHook Then
+		UnhookMouse()
+		Return False
+	EndIf
+	OnAutoItExitRegister("UnhookMouse")
 
 	Local $events = "|" & $BosskeyM & "|" & $MouseClick2CloseTab
 	If $KeepLastTab Then
@@ -576,7 +460,7 @@ Func HookMouse()
 	Local $blockevents = $AU3_RCLICK & "|" & $AU3_RDCLICK & "|" & $AU3_RDROP & "|" & $AU3_MCLICK
 
 	DllCall($hHookDll, "int", "SetValuesMouse", _
-			"hwnd", $__hwnd_vars, "hwnd", $hMouseHook)
+			"hwnd", $messageWindow, "hwnd", $hMouseHook)
 
 	DllCall($hHookDll, "int", "MouseEvents", "str", $events)
 	DllCall($hHookDll, "int", "BlockEvents", "str", $blockevents)
@@ -613,10 +497,11 @@ Func HookMouse()
 	GUIRegisterMsg($AU3_WHEELUP + 1, "Mouse_Event")
 	GUIRegisterMsg($AU3_WHEELDOWN, "Mouse_Event")
 	GUIRegisterMsg($AU3_WHEELDOWN + 1, "Mouse_Event")
+	Return True
 EndFunc   ;==>HookMouse
 Func UnhookMouse()
-	_WinAPI_UnhookWindowsHookEx($hMouseHook)
-	_WinAPI_FreeLibrary($hHookLib)
+	If $hMouseHook Then _WinAPI_UnhookWindowsHookEx($hMouseHook)
+	If $hHookLib Then _WinAPI_FreeLibrary($hHookLib)
 	DllClose($hHookDll)
 EndFunc   ;==>UnhookMouse
 
@@ -758,7 +643,7 @@ Func ResumeWindows()
 	For $i = 1 To $aList[0][0]
 		If Not BitAND(WinGetState($aList[$i][1]), 2) Then ; hidden windows
 			$pid = WinGetProcess($aList[$i][1])
-			If $pid = $AppPID_Browser Or GetProcPath($pid) = $ChromePath Then
+			If $pid = $AppPID_Browser Then
 				WinSetState($aList[$i][1], "", @SW_SHOW)
 			EndIf
 		EndIf
@@ -802,11 +687,11 @@ Func LangCheck()
 	EndIf
 
 	If $lngfile = @ScriptDir & "\lang\zh-TW.ini" Then
-		If Not FileExists($lngfile) Or IniRead($lngfile, "Lang", "Version", "") <> $AppVersion Then
+		If Not FileExists($lngfile) Or IniRead($lngfile, "Lang", "Version", "") <> $AppVersion Or IniRead($lngfile, "Update", "AutoRetry", "") = "" Then
 			FileInstall("zh-TW.ini", $lngfile, 1)
 		EndIf
 	Else ; $lngfile = @ScriptDir & "\en-US.ini"
-		If Not FileExists($lngfile) Or IniRead($lngfile, "Lang", "Version", "") <> $AppVersion Then
+		If Not FileExists($lngfile) Or IniRead($lngfile, "Lang", "Version", "") <> $AppVersion Or IniRead($lngfile, "Update", "AutoRetry", "") = "" Then
 			FileInstall("en-US.ini", $lngfile, 1)
 		EndIf
 	EndIf
@@ -877,17 +762,6 @@ Func GetIEProxy(ByRef $Sever, ByRef $Port, $url = "https://www.google.com")
 	EndIf
 EndFunc   ;==>GetIEProxy
 
-Func GethWndbyPID($pid, $class = ".*", $title = ".*")
-	$list = WinList("[REGEXPCLASS:(?i)" & $class & "; REGEXPTITLE:(?i)" & $title & "]")
-	For $i = 1 To $list[0][0]
-		If Not BitAND(WinGetState($list[$i][1]), 2) Then ContinueLoop ; ignore hidden windows
-		If $pid = WinGetProcess($list[$i][1]) Then
-			;ConsoleWrite("--> " & $list[$i][1] & "-" & $list[$i][0] & @CRLF)
-			Return $list[$i][1]
-		EndIf
-	Next
-EndFunc   ;==>GethWndbyPID
-
 Func GetChromeLastChange($path)
 	; chrome "LastChange"  changed from digits as 312162 to commit hashes
 	; chrome release : 800fe26985bd6fd8626dd80f710fae8ac527bd6b-refs/branch-heads/2171@{#470}
@@ -897,14 +771,37 @@ Func GetChromeLastChange($path)
 	Return ""
 EndFunc   ;==>GetChromeLastChange
 
-; Chrome otherwise forwards a launch to the browser that already owns this profile.
-Func OtherChromeUsesProfile($dataDir, $path)
-	Local $window = DllCall("user32.dll", "hwnd", "FindWindowExW", "hwnd", -3, "hwnd", 0, "wstr", "Chrome_MessageWindow", "wstr", $dataDir)
-	If @error Or Not $window[0] Then Return False
-	Local $pid
-	If Not _WinAPI_GetWindowThreadProcessId($window[0], $pid) Then Return False
-	Local $owner = GetProcPath($pid)
-	Return $owner <> "" And $owner <> _WinAPI_GetFullPathName($path)
+Func LaunchWithProfile()
+	If OverridesProfileDirectory($Params) Then
+		MsgBox(48, "MyChrome", lang("Downgrade", "Conflict", "额外的 --user-data-dir 参数会影响数据保护。请移除此参数，并在“常规”中设置用户数据目录。"))
+		Return 0
+	EndIf
+	Local $version = FileGetVersion($ChromePath)
+	Local $shared = $UserDataDir
+	If Not PrepareDowngrade($UserDataDir, $version) Then Return 0
+	Local $copyLock = 0
+	If $shared <> $UserDataDir Then $copyLock = LockDirectory($UserDataDir, 0)
+	If ($shared <> $UserDataDir And Not $copyLock) Or OtherChromeUsesProfile($UserDataDir, $ChromePath) Then
+		If $copyLock Then UnlockDirectory($copyLock)
+		MsgBox(48, "MyChrome", lang("Update", "ProfileInUse", "请先退出正在使用此数据目录的 Chrome。"))
+		Return 0
+	EndIf
+	; An independent profile also gets its own default cache.
+	If $shared <> $UserDataDir Then $CacheDir = ""
+	$PortableParam = '--user-data-dir="' & $UserDataDir & '"'
+	If $CacheDir <> "" Then
+		$CacheDir = FullPath($CacheDir)
+		$PortableParam &= ' --disk-cache-dir="' & $CacheDir & '"'
+	EndIf
+	If $CacheSize <> 0 Then
+		$PortableParam &= ' --disk-cache-size=' & $CacheSize
+	EndIf
+
+	Local $native = ChromeLastVersion($UserDataDir), $modified = FileGetTime($UserDataDir & "\Last Version", 0, 1)
+	Local $pid = Run('"' & $ChromePath & '" ' & $PortableParam & ' ' & $Params, $ChromeDir)
+	If $pid Then RecordProfileVersion($UserDataDir, $version, $native, $modified)
+	If $copyLock Then UnlockDirectory($copyLock)
+	Return $pid
 EndFunc
 
 Func CheckEnv(ByRef $dataDir)
@@ -973,7 +870,8 @@ Func UpdateCheck()
 				$updated = UpdateChrome($ChromePath, $Channel)
 			EndIf
 		EndIf
-		If $updated And Not AppIsRunning($ChromePath) Then ; restart app/chrome
+		If $updated And Not AppIsRunning($ChromePath) And ActiveProfile($baseConfig) = $activeProfile Then ; restart app/chrome
+			UnlockDirectory($controller)
 			If @Compiled Then
 				Run('"' & @AutoItExe & '" --restore-last-session')
 			Else
@@ -1299,6 +1197,7 @@ Func Settings()
 	Opt("ExpandEnvStrings", 0)
 	$hSettings = GUICreate(lang("GUI", "Title", 'MyChrome - 打造自己的 Google Chrome 便携版'), 500, 530)
 	GUISetOnEvent($GUI_EVENT_CLOSE, "ExitApp")
+	If $activeProfile <> "" Then WinSetTitle($hSettings, "", WinGetTitle($hSettings) & "  [" & $activeProfile & "]")
 	Local $heading = lang("GUI", "ProjectHeading", "MyChrome %s  |  维护者 %s")
 	GUICtrlCreateLabel(StringFormat($heading, $AppVersion, $AppMaintainer), 5, 10, 490, -1, $SS_CENTER)
 	GUICtrlSetCursor(-1, 0)
@@ -1571,7 +1470,7 @@ Func Settings()
 	EndIf
 
 	GUICtrlCreateTabItem(lang("Nutstore", "Tab", "坚果云"))
-	GUICtrlCreateLabel(StringFormat(lang("Nutstore", "Description", "上传已保存的 %s，覆盖云端同名文件。修改设置后请先点“应用”。"), $AppName & ".ini"), 20, 80, 455, 44, $SS_NOPREFIX)
+	GUICtrlCreateLabel(StringFormat(lang("Nutstore", "Description", "上传已保存的 %s，覆盖云端同名文件。修改设置后请先点“应用”。"), $cloudName), 20, 80, 455, 44, $SS_NOPREFIX)
 	Local $account = IniRead($inifile, "Nutstore", "Account", "")
 	GUICtrlCreateLabel(lang("Nutstore", "Account", "坚果云账号"), 20, 140, 126, 20)
 	$hNutstoreAccount = GUICtrlCreateInput($account, 150, 136, 320, 24)
@@ -1584,11 +1483,14 @@ Func Settings()
 	GUICtrlSetOnEvent(-1, "GUI_NutstoreHelp")
 	GUICtrlCreateLabel(lang("Nutstore", "Folder", "已有云端文件夹"), 20, 246, 126, 20)
 	$hNutstoreFolder = GUICtrlCreateInput(IniRead($inifile, "Nutstore", "Folder", "我的坚果云"), 150, 242, 320, 24)
-	$hNutstoreUpload = GUICtrlCreateButton(lang("Nutstore", "Upload", "上传到坚果云"), 150, 286, 180, 28)
+	$hNutstoreUpload = GUICtrlCreateButton(lang("Nutstore", "Upload", "上传到坚果云"), 150, 286, 150, 28)
 	GUICtrlSetOnEvent(-1, "GUI_UploadNutstore")
+	$hNutstoreRestore = GUICtrlCreateButton(lang("Manage", "CloudRestore", "从坚果云恢复"), 310, 286, 160, 28)
+	GUICtrlSetOnEvent(-1, "GUI_RestoreNutstore")
 	GUICtrlCreateLabel(lang("Nutstore", "Remember", "点击“应用”或“确定”即可保存，上传成功也会自动保存。应用密码存于本机 Windows 凭据管理器，清空后点“应用”即可删除。"), 20, 330, 455, 48, $SS_NOPREFIX)
 	$hNutstoreResult = GUICtrlCreateLabel("", 20, 385, 455, 65, $SS_NOPREFIX)
 
+	CreateManagementTab()
 	GUICtrlCreateTabItem("")
 	$hSettingsOK = GUICtrlCreateButton(lang("GUI", "OK", '确定'), 260, 480, 70, 20)
 	GUICtrlSetOnEvent(-1, "GUI_SettingsOK")
@@ -1602,7 +1504,7 @@ Func Settings()
 	Opt("ExpandEnvStrings", 1)
 	FileChangeDir(@ScriptDir)
 
-	If Not FileExists(FullPath($UserDataDir) & "\Local State") And FileExists($DefaultUserDataDir & "\Local State") Then
+	If $activeProfile = "" And Not FileExists(FullPath($UserDataDir) & "\Local State") And FileExists($DefaultUserDataDir & "\Local State") Then
 		; check it if userdata dir is empty while userdata found in your system
 		GUICtrlSetState($hCopyData, $GUI_CHECKED)
 	EndIf
@@ -1651,43 +1553,78 @@ Func GUI_SaveNutstore($account, $folder, $password)
 EndFunc
 
 Func GUI_UploadNutstore()
+	GUI_TransferNutstore(False)
+EndFunc
+
+Func GUI_RestoreNutstore()
+	GUI_TransferNutstore(True)
+EndFunc
+
+Func GUI_TransferNutstore($restore)
+	If $IsUpdating Then Return
 	Local $account = StringStripWS(GUICtrlRead($hNutstoreAccount), 3), $password = GUI_NutstorePassword($account)
 	If IsKeyword($password) Then $password = NutstoreReadPassword($inifile, $account)
 	If $account = "" Or $password = "" Then
 		GUICtrlSetData($hNutstoreResult, lang("Nutstore", "Credentials", "请输入坚果云账号和应用密码。"))
 		Return
 	EndIf
-	Local $fileName = $AppName & ".ini", $folder = StringStripWS(GUICtrlRead($hNutstoreFolder), 3)
+	Local $fileName = $cloudName, $folder = StringStripWS(GUICtrlRead($hNutstoreFolder), 3)
 	Local $path = NutstoreConfigPath($folder, $fileName)
 	If $path = "" Then
 		GUICtrlSetData($hNutstoreResult, lang("Nutstore", "InvalidFolder", "请输入坚果云中的文件夹路径，例如 我的坚果云/备份。"))
 		Return
 	EndIf
 	GUICtrlSetState($hNutstoreUpload, $GUI_DISABLE)
-	GUICtrlSetData($hNutstoreResult, lang("Nutstore", "Uploading", "正在上传配置…"))
+	GUICtrlSetState($hNutstoreRestore, $GUI_DISABLE)
+	GUICtrlSetData($hNutstoreResult, $restore ? lang("Manage", "Downloading", "正在下载配置…") : lang("Nutstore", "Uploading", "正在上传配置…"))
 	_WinAPI_UpdateWindow(GUICtrlGetHandle($hNutstoreResult))
 	Local $server = $ProxySever, $port = $ProxyPort, $proxy = ""
 	If $ProxyType = "SYSTEM" Then GetIEProxy($server, $port, "https://" & $NutstoreHost & $path)
 	If $ProxyType <> "DIRECT" And $server <> "" Then $proxy = $server & ":" & $port
-	Local $status = UploadNutstoreConfig($inifile, $path, $account, $password, $proxy), $message
-	Switch $status
-		Case 200, 201, 204
-			$message = StringFormat(lang("Nutstore", "Uploaded", "已将 %s 上传到云端文件夹 %s。"), $fileName, $folder)
-			If Not GUI_SaveNutstore($account, $folder, $password) Then $message &= @CRLF & lang("Nutstore", "SaveFailed", "无法保存坚果云信息，请检查配置文件写入权限和 Windows 凭据管理器。")
-		Case $NutstoreFileError
-			$message = StringFormat(lang("Nutstore", "ReadFailed", "无法读取 %s，或文件为空。请先保存设置。"), $fileName)
-		Case 0
-			$message = lang("Nutstore", "NetworkError", "无法完成上传，请检查网络和代理设置后重试。")
-		Case 401
-			$message = lang("Nutstore", "AuthFailed", "认证失败（HTTP 401）。请核对账号和坚果云生成的应用密码。")
-		Case 403
-			$message = lang("Nutstore", "Forbidden", "坚果云拒绝写入（HTTP 403）。请选择有写入权限的文件夹。")
-		Case 404, 409
-			$message = StringFormat(lang("Nutstore", "MissingFolder", "请检查云端文件夹是否存在（HTTP %d）。"), $status)
-		Case Else
-			$message = StringFormat(lang("Nutstore", "HttpError", "上传未完成，坚果云返回 HTTP %d。"), $status)
-	EndSwitch
+	Local $temp = _TempFile(StringLeft($inifile, StringInStr($inifile, "\", 0, -1)), "~cloud-")
+	Local $status = TransferNutstoreConfig($restore ? $temp : $inifile, $path, $account, $password, $proxy, $restore), $message
+	If $restore Then
+		$message = StringFormat(lang("Manage", "CloudFailure", "恢复失败（%d）。请检查网络、凭据和备份文件。"), $status)
+		If $status = 200 And ValidCloudConfig($temp) Then
+			Local $warning = lang("Manage", "CloudConfirm", "仅恢复可信备份。云端配置可能指定浏览器、启动参数和外部程序。将保留原配置，并重新打开设置。未应用的修改会丢失。")
+			$warning &= @CRLF & $folder & "/" & $fileName
+			Local $fields[5] = ["ChromePath", "UserDataDir", "Params", "ExApp", "ExApp2"]
+			For $key In $fields
+				Local $value = IniRead($temp, "Settings", $key, "")
+				If $value <> "" Then $warning &= @CRLF & $key & " = " & $value
+			Next
+			If MsgBox(292, "MyChrome", $warning, 0, $hSettings) = 6 Then
+				Local $backup = RestoreCloudConfig($inifile, $temp)
+				If $backup <> "" Then
+					MsgBox(64, "MyChrome", lang("Manage", "SavedAs", "已保存到") & @CRLF & $backup, 0, $hSettings)
+					ReloadSettings()
+				EndIf
+			Else
+				$message = ""
+			EndIf
+		EndIf
+		FileDelete($temp)
+	Else
+		Switch $status
+			Case 200, 201, 204
+				$message = StringFormat(lang("Nutstore", "Uploaded", "已将 %s 上传到云端文件夹 %s。"), $fileName, $folder)
+				If Not GUI_SaveNutstore($account, $folder, $password) Then $message &= @CRLF & lang("Nutstore", "SaveFailed", "无法保存坚果云信息，请检查配置文件写入权限和 Windows 凭据管理器。")
+			Case $NutstoreFileError
+				$message = StringFormat(lang("Nutstore", "ReadFailed", "无法读取 %s，或文件为空。请先保存设置。"), $fileName)
+			Case 0
+				$message = lang("Nutstore", "NetworkError", "无法完成上传，请检查网络和代理设置后重试。")
+			Case 401
+				$message = lang("Nutstore", "AuthFailed", "认证失败（HTTP 401）。请核对账号和坚果云生成的应用密码。")
+			Case 403
+				$message = lang("Nutstore", "Forbidden", "坚果云拒绝写入（HTTP 403）。请选择有写入权限的文件夹。")
+			Case 404, 409
+				$message = StringFormat(lang("Nutstore", "MissingFolder", "请检查云端文件夹是否存在（HTTP %d）。"), $status)
+			Case Else
+				$message = StringFormat(lang("Nutstore", "HttpError", "上传未完成，坚果云返回 HTTP %d。"), $status)
+		EndSwitch
+	EndIf
 	GUICtrlSetData($hNutstoreResult, $message)
+	GUICtrlSetState($hNutstoreRestore, $GUI_ENABLE)
 	GUICtrlSetState($hNutstoreUpload, $GUI_ENABLE)
 EndFunc
 
@@ -1789,6 +1726,10 @@ EndFunc   ;==>GUI_LangSupport
 
 Func GUI_LanguageEvent()
 	GUI_SaveLang()
+	If Not IniWrite($inifile, "Settings", "Language", $Language) Then
+		MsgBox(48, "MyChrome", lang("GUI", "SaveSettingsFailed", "无法读取或保存配置，请检查目录权限。"), 0, $hSettings)
+		Return
+	EndIf
 
 	If $Language = "zh-CN" Then
 		$langstr = "语言设置将在重启 MyChrome 后生效！"
@@ -1820,7 +1761,6 @@ Func GUI_SaveLang()
 	Else
 		$Language = "Auto"
 	EndIf
-	IniWrite($inifile, "Settings", "Language", $Language)
 EndFunc   ;==>GUI_SaveLang
 
 Func GUI_SetProxy()
@@ -1927,7 +1867,7 @@ Func GUI_CopyChromeFromSystem()
 		Return
 	EndIf
 	Local $prompt = lang("GUI", "CloseChromeTips", '请关闭 Google Chrome 浏览器以便完成更新。\n是否强制关闭？')
-	If Not ChromeIsRunning($ChromePath, StringFormat($prompt)) Then
+	If Not ChromeIsRunning($ChromePath, StringFormat($prompt), $hSettings) Then
 		Local $copying = lang("GUI", "CopyChromeFromSys", "正在复制 Chrome 程序文件...")
 		_GUICtrlStatusBar_SetText($hStausbar, $copying)
 		DirCreate($ChromeDir)
@@ -2044,27 +1984,6 @@ Func GUI_SettingsApply()
 	GUI_SetProxy()
 	GUI_SaveLang()
 	$DownloadThreads = GUICtrlRead($hDownloadThreads)
-	IniWrite($inifile, "Settings", "UserDataDir", $UserDataDir)
-	IniWrite($inifile, "Settings", "Params", $Params)
-	IniWrite($inifile, "Settings", "UpdateInterval", $UpdateInterval)
-	IniWrite($inifile, "Settings", "Channel", $Channel)
-	IniWrite($inifile, "Settings", "x86", $x86)
-	IniWrite($inifile, "Settings", "ChromeSource", $ChromeSource)
-	IniWrite($inifile, "Settings", "CacheDir", $CacheDir)
-	IniWrite($inifile, "Settings", "CacheSize", $CacheSize)
-	IniWrite($inifile, "Settings", "RunInBackground", $RunInBackground)
-	IniWrite($inifile, "Settings", "AppUpdate", $AppUpdate)
-	IniWrite($inifile, "Settings", "ProxyType", $ProxyType)
-	IniWrite($inifile, "Settings", "UpdateProxy", $ProxySever)
-	IniWrite($inifile, "Settings", "UpdatePort", $ProxyPort)
-	IniWrite($inifile, "Settings", "DownloadThreads", $DownloadThreads)
-	$var = $ExApp
-	If StringRegExp($var, '^".*"$') Then $var = '"' & $var & '"'
-	IniWrite($inifile, "Settings", "ExApp", $var)
-	IniWrite($inifile, "Settings", "ExAppAutoExit", $ExAppAutoExit)
-	$var = $ExApp2
-	If StringRegExp($var, '^".*"$') Then $var = '"' & $var & '"'
-	IniWrite($inifile, "Settings", "ExApp2", $var)
 
 	; boss key
 	$Bosskey = ""
@@ -2123,13 +2042,6 @@ Func GUI_SettingsApply()
 		$KeepLastTab = 0
 	EndIf
 
-	IniWrite($inifile, "Settings", "Bosskey", $Bosskey)
-	IniWrite($inifile, "Settings", "BosskeyM", $BosskeyM)
-	IniWrite($inifile, "Settings", "Hide2Tray", $Hide2Tray)
-	IniWrite($inifile, "Settings", "MouseClick2CloseTab", $MouseClick2CloseTab)
-	IniWrite($inifile, "Settings", "Mouse2SwitchTab", $Mouse2SwitchTab)
-	IniWrite($inifile, "Settings", "KeepLastTab", $KeepLastTab)
-
 	SplitPath($ChromePath, $ChromeDir, $ChromeExe)
 	Opt("ExpandEnvStrings", 1)
 	If $TargetVersion = "" And Not ChromeReady($ChromePath, "") Then
@@ -2142,11 +2054,10 @@ Func GUI_SettingsApply()
 		EndIf
 	EndIf
 	Opt("ExpandEnvStrings", 0)
-	IniWrite($inifile, "Settings", "ChromePath", $ChromePath)
-	Local $targetSaved = IniWrite($inifile, "Settings", "TargetVersion", $TargetVersion)
+	Local $saved = SaveLauncherSettings($inifile)
 	Opt("ExpandEnvStrings", 1)
-	If Not $targetSaved Then
-		MsgBox(48, "MyChrome", lang("GUI", "TargetSaveFailed", "无法保存指定版本，请检查配置文件写入权限。"), 0, $hSettings)
+	If Not $saved Then
+		MsgBox(48, "MyChrome", lang("GUI", "SaveSettingsFailed", "无法读取或保存配置，请检查目录权限。"), 0, $hSettings)
 		Return SetError(1)
 	EndIf
 
@@ -2273,6 +2184,7 @@ Func FindChromeVer($dir)
 EndFunc   ;==>FindChromeVer
 
 Func GUI_LoadVersionChoices()
+	RefreshInstalledVersions()
 	Local $choices = "|" & $LangLatest
 	Local $dir, $exe
 	SplitPath(FullPath(GUICtrlRead($hChromePath)), $dir, $exe)
@@ -2340,31 +2252,31 @@ Func StartChromeVersionCheck($channel)
 	$LatestChromeVer = ""
 	$LatestChromeUrls = ""
 	$LatestChromeHash = ""
-	_SetVar("DLInfo", "|||||")
-	_SetVar("ResponseTimer", _NowCalc())
 	; Worker arguments are positional, including the proxy before a requested version.
 	Local $proxy = "DIRECT"
 	If $ProxyType <> "DIRECT" And $ProxySever Then $proxy = "HTTP:" & $ProxySever & ":" & $ProxyPort
-	$iThreadPid = _StartThread(@ScriptFullPath, "get_latest_chrome_ver", $channel, $x86, $inifile, $proxy, $TargetVersion)
+	WorkerStart($messageWindow, "version", $channel, $x86, $inifile, $proxy, $TargetVersion)
 EndFunc
 
 Func ChromeVersionCheckDone(ByRef $error)
-	Local $running = ProcessExists($iThreadPid)
-	Local $info = StringSplit(_GetVar("DLInfo"), "|", 2)
+	Local $info = WorkerPoll()
+	Local $running = @extended
 	If UBound($info) >= 6 Then
 		If IsHWnd($hSettings) Then _GUICtrlStatusBar_SetText($hStausbar, $info[5])
 		If $info[2] Then
-			If $info[3] Then
+			If $info[3] And UBound($info) > 6 And StringStripWS($info[6], 3) <> "" Then
 				$LatestChromeVer = $info[0]
 				$LatestChromeUrls = $info[1]
-				If UBound($info) > 6 Then $LatestChromeHash = StringStripWS($info[6], 3)
+				$LatestChromeHash = StringStripWS($info[6], 3)
+			ElseIf $info[3] Then
+				$error = lang("Update", "MissingDigest", "无法获取官方安装包校验值，已停止下载。")
 			Else
 				$error = $info[5]
 			EndIf
 			Return True
 		EndIf
 	EndIf
-	If $running And _DateDiff("s", _GetVar("ResponseTimer"), _NowCalc()) <= 30 Then Return False
+	If $running Then Return False
 	$error = lang("Update", "NoResponse", "进程意外中止或无响应")
 	Return True
 EndFunc
@@ -2372,8 +2284,7 @@ EndFunc
 Func StopChromeVersionCheck()
 	AdlibUnRegister("GUI_QueryChromeVersion")
 	AdlibUnRegister("GUI_PollChromeVersion")
-	If $iThreadPid And ProcessExists($iThreadPid) Then ProcessClose($iThreadPid)
-	$iThreadPid = 0
+	WorkerStop()
 EndFunc
 
 Func GUI_ShowLatestChromeVer($typing = False)
@@ -2643,88 +2554,84 @@ Func UpdateChrome($ChromePath, $Channel, $strUrl = "")
 				$LangDownloadingChrome, lang("Update", "DownloadChromeTips", '点击图标可查看下载进度')), 10, 1)
 	EndIf
 
-	Local $ResumeDownload = 0, $error, $errormsg
-	If $strUrl Then
-		$urls = $strUrl
-	Else
-		$urls = $LatestChromeUrls
-	EndIf
+	Local $retries = 0, $proxy = "", $identity = $target & ":" & $LatestChromeHash
+	If $ProxyType <> "DIRECT" And $ProxySever Then $proxy = "HTTP:" & $ProxySever & ":" & $ProxyPort
+	$urls = ($strUrl ? $strUrl : $LatestChromeUrls)
+	Local $log = $ChromeDir & "\MyChrome-download.log"
+	Local $LangDownloadFailed = lang("Update", "DownloadFailed", "下载 Google Chrome 失败")
 
-
-	While 1
-		_SetVar("ResponseTimer", _NowCalc())
-		_SetVar("DLInfo", StringFormat('|||||%s ...', $LangDownloadingChrome))
-		If Not $IsUpdating Then
-			ExitLoop ; 手动停止
-		EndIf
-		If $ResumeDownload Then
-			_SetVar("ResumeDownload", 1)
-			If IsHWnd($hSettings) Then
-				_GUICtrlStatusBar_SetText($hStausbar, lang("Update", "RestoringDownload", '尝试恢复下载') & ' ...')
-			EndIf
+	While $IsUpdating
+		$error = ""
+		Local $retryable = False
+		If Not WorkerStart($messageWindow, "download", $urls, $localfile, $DownloadThreads, $identity, $proxy) Then
+			$error = lang("Update", "WorkerStartFailed", "无法启动下载进程")
 		Else
-			If $ProxyType = "DIRECT" Or Not $ProxySever Then
-				$iThreadPid = _StartThread(@ScriptFullPath, "download_chrome", $urls, $localfile, $DownloadThreads, $inifile)
-			Else
-				$iThreadPid = _StartThread(@ScriptFullPath, "download_chrome", $urls, $localfile, _
-						$DownloadThreads, $inifile, "HTTP:" & $ProxySever & ":" & $ProxyPort)
-			EndIf
-
-			IniWrite($TempDir & "\Update.ini", "general", "pid", $iThreadPid) ; 执行更新的程序pid,用来验证chrome是否正在更新
-			IniWrite($TempDir & "\Update.ini", "general", "exe", StringRegExpReplace(@AutoItExe, ".*\\", "")) ; 正在执行更新的程序名
-			IniWrite($TempDir & "\Update.ini", "general", "latest", $LatestChromeVer) ; 最新版本号
-			IniWrite($TempDir & "\Update.ini", "general", "url", $urls) ; 下载地址
-		EndIf
-
-		Local $aDlInfo[6]
-		While 1 ; 等待下载结束
-			$aDlInfo = StringSplit(_GetVar("DLInfo"), "|", 2)
-			If IsHWnd($hSettings) Then
-				_GUICtrlStatusBar_SetText($hStausbar, $aDlInfo[5])
-			ElseIf $TrayTipProgress Or TrayTipExists($LangDownloadingChrome) Then
-				$tips = StringRegExpReplace($aDlInfo[5], "\.\.\. *", "..." & @CRLF)
-				TrayTip("MyChrome", $tips, 10, 1)
-				$TrayTipProgress = 0
-			EndIf
-			If $aDlInfo[2] Then ExitLoop ; 任务完成
-
-			If Not ProcessExists($iThreadPid) Or _DateDiff("s", _GetVar("ResponseTimer"), _NowCalc()) > 30 Then
-				$error = lang("Update", "NoResponse", '进程意外中止或无响应')
-				ExitLoop
-			EndIf
-
-			If Not $IsUpdating Then ; 手动停止
-				ExitLoop 2
-			EndIf
-			Sleep(100)
-		WEnd
-
-		If $aDlInfo[2] And $aDlInfo[3] Then ; 下载成功
+			IniWrite($TempDir & "\Update.ini", "general", "pid", $iThreadPid)
+			IniWrite($TempDir & "\Update.ini", "general", "exe", StringRegExpReplace(@AutoItExe, ".*\\", ""))
+			While $IsUpdating
+				Local $aDlInfo = WorkerPoll(120000)
+				Local $exited = @error, $alive = @extended
+				If IsHWnd($hSettings) Then
+					_GUICtrlStatusBar_SetText($hStausbar, $aDlInfo[5])
+				ElseIf $TrayTipProgress Or TrayTipExists($LangDownloadingChrome) Then
+					TrayTip("MyChrome", $aDlInfo[5], 10, 1)
+					$TrayTipProgress = 0
+				EndIf
+				If $aDlInfo[2] Then ExitLoop
+				If Not $alive Then
+					$retryable = True
+					If $exited Then
+						$error = lang("Update", "WorkerExited", "下载进程意外退出")
+					Else
+						$error = lang("Update", "WorkerStalled", "下载进程在接收数据以外的操作中超过 120 秒无响应")
+					EndIf
+					ExitLoop
+				EndIf
+				Sleep(100)
+			WEnd
+			WorkerStop()
 			IniDelete($TempDir & "\Update.ini", "general", "pid")
-			If RememberChromeInstaller($TempDir, $target, $LatestChromeHash) Then
-				$updated = InstallChrome()
-				ExitLoop
+			If Not $IsUpdating Then ExitLoop
+			If $aDlInfo[2] Then
+				If $aDlInfo[3] Then
+					; A failed digest must never leave a completed, reusable checkpoint.
+					FileDelete($localfile & ".resume")
+					If RememberChromeInstaller($TempDir, $target, $LatestChromeHash) Then
+						$updated = InstallChrome()
+						ExitLoop
+					EndIf
+					$error = lang("Update", "InstallerCheckFailed", "安装包校验或保存失败，请检查网络和磁盘空间后重试。")
+				Else
+					$retryable = $aDlInfo[4] = 10
+					$error = $aDlInfo[5]
+				EndIf
+				$error &= " (" & $aDlInfo[0] & "/" & $aDlInfo[1] & ")"
 			EndIf
-			$error = lang("Update", "InstallerCheckFailed", "无法校验或保存安装包，请检查磁盘空间后重试。")
 		EndIf
 
-		If $aDlInfo[4] Then
-			$error = $aDlInfo[5]
+		; Do not log request URLs, credentials or proxy settings.
+		Local $entry = FileOpen($log, BitOR($FO_APPEND, $FO_UTF8))
+		If $entry <> -1 Then
+			FileWriteLine($entry, _NowCalc() & " " & $target & " #" & ($retries + 1) & " " & $error)
+			FileClose($entry)
 		EndIf
-		If $aDlInfo[4] = 10 Then
-			$ResumeDownload = 1 ; 下载出错未完成，可续传
-		Else
-			$ResumeDownload = 0 ; 下载出错，不能续传
-			_KillThread($iThreadPid)
+		If $retryable And $retries < 5 Then
+			$retries += 1
+			Local $retry = StringFormat(lang("Update", "AutoRetry", "正在自动重试（%d/5）"), $retries)
+			If IsHWnd($hSettings) Then _GUICtrlStatusBar_SetText($hStausbar, $retry & " " & $error)
+			Local $space = StringInStr($urls, " ")
+			If $space Then $urls = StringMid($urls, $space + 1) & " " & StringLeft($urls, $space - 1)
+			For $i = 1 To 10 * $retries
+				If Not $IsUpdating Then ExitLoop 2
+				Sleep(100)
+			Next
+			ContinueLoop
 		EndIf
-
-		Local $LangDownloadFailed = lang("Update", "DownloadFailed", '下载 Google Chrome 失败')
-		If IsHWnd($hSettings) Then
-			_GUICtrlStatusBar_SetText($hStausbar, $LangDownloadFailed & " " & $error)
-		EndIf
-
+		If IsHWnd($hSettings) Then _GUICtrlStatusBar_SetText($hStausbar, $LangDownloadFailed & " " & $error)
+		If $entry <> -1 Then $error &= @CRLF & $log
 		$msg = MsgBox(16 + 5, "MyChrome", $LangDownloadFailed & "！" & @CRLF & $error, 0, $hSettings)
 		If $msg <> 4 Then ExitLoop
+		$retries = 0
 	WEnd
 
 	If @TrayIconVisible Then
@@ -2742,440 +2649,6 @@ Func CancelUpdate()
 		$IsUpdating = 0
 	EndIf
 EndFunc   ;==>CancelUpdate
-
-#Region get Chrome update info
-; DLInfo: version | space-separated URLs | complete | success | error | message | optional SHA-256
-Func get_latest_chrome_ver($Channel, $x86 = 0, $inifile = "MyChrome.ini", $Proxy = "", $target = "")
-	AdlibRegister("ResetTimer", 1000)
-	Local $arch = ChromeTargetArch($x86), $sha256 = ""
-	Local $endpoints[2] = ["https://update.googleapis.com/service/update2", "https://tools.google.com/service/update2"]
-	Local $data = "", $appId, $version, $urls, $status, $result
-	If $Channel = "Chromium" Then
-		$endpoints[0] = ChromiumSnapshotBase($arch) & "LAST_CHANGE"
-		$endpoints[1] = ChromiumSnapshotBase($arch, True) & "LAST_CHANGE"
-	Else
-		$data = ChromeUpdateRequest($Channel, $arch, $appId, $target)
-		If $data = "" Then
-			_SetVar("DLInfo", "||1||1|" & lang("Update", "InvalidRequest", "请检查浏览器分支和 Windows 版本"))
-			Return
-		EndIf
-	EndIf
-
-	Local $session
-	If StringLeft($Proxy, 5) = "HTTP:" Then
-		$session = _WinHttpOpen($UserAgent, $WINHTTP_ACCESS_TYPE_NAMED_PROXY, StringTrimLeft($Proxy, 5), "localhost")
-	Else
-		$session = _WinHttpOpen($UserAgent)
-	EndIf
-	Local $noResponse = lang("Update", "NoServerResp", "服务器无响应")
-	If Not $session Then
-		_SetVar("DLInfo", "||1||1|" & $noResponse)
-		Return
-	EndIf
-	_WinHttpSetTimeouts($session, 5000, 5000, 10000, 10000)
-	Local $getting = lang("Update", "GetChromeChances", "从服务器获取 %s 更新信息... 第 %d 次尝试")
-	Local $error
-	For $i = 0 To UBound($endpoints) - 1
-		_SetVar("DLInfo", "|||||" & StringFormat($getting, $Channel, $i + 1))
-		Local $url = HttpParseUrl($endpoints[$i])
-		Local $body = ReadChromeUpdate($session, $url[0], $url[1], $data, $status)
-		If $status <> 200 Then
-			$error = $noResponse
-			If $status Then $error = "HTTP " & $status
-			ContinueLoop
-		EndIf
-		If $Channel = "Chromium" Then
-			$result = ParseChromiumSnapshot($body, $arch, $i = 1, $version, $urls)
-		Else
-			$result = ParseChromeUpdate($body, $appId, $version, $urls, $sha256, $target)
-		EndIf
-		If $result = "ok" Then ExitLoop
-		If $result = "noupdate" Then
-			If $target <> "" Then
-				$error = StringFormat(lang("Update", "TargetUnavailable", "Google 暂未提供 %s 安装包，请更换分支或版本。"), $Channel & " " & $target)
-			Else
-				$error = StringFormat(lang("Update", "NoPackage", "当前系统暂无可用的 %s 安装包"), $Channel)
-			EndIf
-			ExitLoop
-		EndIf
-		$error = lang("Update", "ParseInfoFailed", "服务器返回的更新信息无法解析")
-	Next
-	_WinHttpCloseHandle($session)
-	If $version Then
-		_SetVar("DLInfo", $version & "|" & $urls & "|1|1||" & StringFormat(lang("Update", "UpdateGot", "已成功获取 %s 更新信息"), $Channel) & "|" & $sha256)
-	Else
-		_SetVar("DLInfo", "||1||1|" & $error)
-	EndIf
-EndFunc   ;==>get_latest_chrome_ver
-Func ResetTimer() ; 定时向父进程发送时间信息，告诉父进程：我还活着！
-	_SetVar("ResponseTimer", _NowCalc())
-EndFunc   ;==>ResetTimer
-#EndRegion get Chrome update info
-
-#Region DownloadChrome
-; #FUNCTION# ;===============================================================================
-; Name...........: DownloadChrome
-; Description ...: 下载 chrome
-; Syntax.........: DownloadChrome($url, $localfile, $DownloadThreads = 3, $ProxySever = "", $ProxyPort = "")
-; Parameters ....: $url - space separated urls
-;                  $localfile - local file path
-;                  $DownloadThreads - download threads
-;                  $ProxySever - proxy sever for update
-;                  $ProxyPort - proxy port for update
-;                  _SetVar("ResumeDownload", 1) - 0 - re-download totally，1 - resume download
-; Return values .: Success - @error = 0, @extended = ""
-;                  Failure - @error = 1: 连接服务器失败，不能续传
-;                            @error = 2:下载出错，可以续传
-;                            @error = 3:下载的文件不正确，不能续传
-;============================================================================================
-Func download_chrome($urls, $localfile, $DownloadThreads = 3, $inifile = "MyChrome.ini", $Proxy = "")
-	Local $DownLoadInfo
-	; Dim $DownLoadInfo[1][5]
-;~ [n, 0] - bytes from
-;~ [n, 1] - current pos(pointer)
-;~ [n, 2] - bytes to
-;~ [n, 3] - $hHttpRequest, special falg: 0 - error, -1 - complete
-;~ [n, 4] - $hHttpConnect
-
-	AdlibRegister("ResetTimer", 1000) ; 定时向父进程发送时间信息（响应信息）
-	If StringInStr($Proxy, "HTTP:") = 1 Then ; support HTTP only
-		$arr = StringSplit($Proxy, ":", 2)
-		$ProxySever = $arr[1]
-		$ProxyPort = $arr[2]
-	EndIf
-	Local $hHTTPOpen, $ret, $error
-	If $ProxySever = "" Or $ProxyPort = "" Then ; try direct download first if google.com set as proxy
-		$hHTTPOpen = _WinHttpOpen($UserAgent)
-	Else
-		$hHTTPOpen = _WinHttpOpen($UserAgent, $WINHTTP_ACCESS_TYPE_NAMED_PROXY, $ProxySever & ":" & $ProxyPort, "localhost")
-	EndIf
-	_WinHttpSetTimeouts($hHTTPOpen, 0, 5000, 5000, 5000) ; 设置超时
-
-
-	; get valid url
-	Local $i, $j, $a, $hConnect, $hRequest, $sHeader, $url
-	Local $aUrl = StringSplit($urls, " ")
-	For $j = 1 To 2
-		For $i = 1 To $aUrl[0]
-			_SetVar("DLInfo", "|||||" & lang("Update", "Connecting", '尝试连接') & " " & $aUrl[$i])
-			$a = HttpParseUrl($aUrl[$i])
-			$hConnect = _WinHttpConnect($hHTTPOpen, $a[0], $a[2])
-			If $a[2] = 443 Then
-				$hRequest = _WinHttpOpenRequest($hConnect, "GET", $a[1], Default, Default, Default, _
-						BitOR($WINHTTP_FLAG_SECURE, $WINHTTP_FLAG_ESCAPE_DISABLE))
-			Else
-				$hRequest = _WinHttpOpenRequest($hConnect, "GET", $a[1])
-			EndIf
-			_WinHttpSendRequest($hRequest)
-			_WinHttpReceiveResponse($hRequest)
-			$sHeader = _WinHttpQueryHeaders($hRequest, $WINHTTP_QUERY_STATUS_CODE)
-			_WinHttpCloseHandle($hRequest)
-			_WinHttpCloseHandle($hConnect)
-			If $sHeader = 200 Then
-				$url = $aUrl[$i]
-				ExitLoop 2
-			EndIf
-		Next
-	Next
-
-	If Not $url Then
-		_WinHttpCloseHandle($hHTTPOpen)
-		_SetVar("DLInfo", "||1||1|" & lang("Update", "ConnectServerFailed", '连接更新服务器失败'))
-		Return
-	Else
-		Local $TempDir = StringMid($localfile, 1, StringInStr($localfile, "\", 0, -1) - 1)
-		If Not FileExists($TempDir) Then DirCreate($TempDir)
-		If FileExists($localfile) Then FileDelete($localfile)
-		Local $hDlFile = FileOpen($localfile, 25)
-		While 1
-			$ret = __DownloadChrome($url, $localfile, $hDlFile, $DownloadThreads, $hHTTPOpen, $DownLoadInfo)
-			$error = @error
-			_SetVar("DLInfo", $ret)
-			For $i = 0 To UBound($DownLoadInfo) - 1
-				If Not $DownLoadInfo[$i][3] Or $DownLoadInfo[$i][3] = -1 Then ContinueLoop
-				_WinHttpCloseHandle($DownLoadInfo[$i][3])
-				_WinHttpCloseHandle($DownLoadInfo[$i][4])
-			Next
-			If $error <> 10 Then ExitLoop
-			While 1
-				Sleep(100)
-				If _GetVar("ResumeDownload") = 1 Then
-					_SetVar("ResumeDownload", 0)
-					ExitLoop 1
-				EndIf
-				If Not WinExists($__hwnd_vars) Then ExitLoop 2
-			WEnd
-		WEnd
-		FileClose($hDlFile)
-		If Not WinExists($__hwnd_vars) Then
-			DirRemove($TempDir, 1) ; remove if father process is dead
-		EndIf
-	EndIf
-	_WinHttpCloseHandle($hHTTPOpen)
-EndFunc   ;==>download_chrome
-Func __DownloadChrome($url, $localfile, $hDlFile, $DownloadThreads, $hHTTPOpen, ByRef $DownLoadInfo)
-	Local $i, $header, $remotesize, $aThread, $match
-	Local $TempDir = StringMid($localfile, 1, StringInStr($localfile, "\", 0, -1) - 1)
-	Local $resume = IsArray($DownLoadInfo)
-	Local $LangDownloadingChrome = lang("Update", "DownloadingChrome", '下载 Chrome')
-
-	If Not $resume Then
-		; 测试服务器是否支持断点续传、获取远程文件大小，分块
-		_SetVar("DLInfo", "|||||" & lang("Update", "ConnectingServer", '正在连接服务器 ...'))
-		For $i = 1 To 3
-			$aThread = CreateThread($url, $hHTTPOpen, "10-20")
-			$header = _WinHttpQueryHeaders($aThread[0])
-			_WinHttpCloseHandle($aThread[0])
-			_WinHttpCloseHandle($aThread[1])
-			If StringRegExp($header, '(?is)^HTTP/[\d\.]+ +2') Then ExitLoop
-			Sleep(500)
-			If Not WinExists($__hwnd_vars) Then ExitLoop
-		Next
-
-		If Not $aThread[0] Or $header = "" Then
-			Return SetError(1, 0, "||1||1|" & lang("Update", "ConnectServerFailed", '连接更新服务器失败'))
-		EndIf
-		If StringRegExp($header, '(?is)^HTTP/[\d\.]+ +200 ') Then ; 不支持断点续传
-			Dim $DownLoadInfo[1][5] = [[0, 0, 0]]
-			$match = StringRegExp($header, '(?im)Content-Length: *(\d+)', 1)
-			If Not @error Then
-				$remotesize = $match[0]
-				$DownLoadInfo[0][2] = $remotesize - 1
-			EndIf
-		Else
-			Dim $DownLoadInfo[$DownloadThreads][5]
-			$match = StringRegExp($header, '(?im)^Content-Range: *bytes +\d+-\d+/(\d+)', 1)
-			If Not @error Then ; 多线程分段下载
-				$remotesize = $match[0]
-				Local $chunks = UBound($DownLoadInfo)
-				Local $chunksize = Ceiling($remotesize / $chunks)
-				Local $pointer = 0
-				$DownLoadInfo[$chunks - 1][2] = $remotesize - 1
-				For $i = 0 To $chunks - 1
-					$DownLoadInfo[$i][0] = $pointer
-					$DownLoadInfo[$i][1] = $pointer
-					$pointer += $chunksize
-					If $i <> $chunks - 1 Then $DownLoadInfo[$i][2] = $pointer
-					$pointer += 1
-				Next
-			EndIf
-		EndIf
-
-		If Not $remotesize Then ; 如果远程文件大小未知，则改单线程下载
-			Dim $DownLoadInfo[1][5] = [[0, 0, 0]]
-		EndIf
-		IniWrite($TempDir & "\Update.ini", "general", "size", $remotesize)
-	EndIf
-
-	_SetVar("DLInfo", StringFormat("|||||%s ...", $LangDownloadingChrome))
-	Local $range, $j
-	For $i = 0 To UBound($DownLoadInfo) - 1 ; 发送请求
-		If Not WinExists($__hwnd_vars) Then ExitLoop
-		If $DownLoadInfo[$i][2] Then
-			If $DownLoadInfo[$i][1] > $DownLoadInfo[$i][2] Then ContinueLoop
-			$range = $DownLoadInfo[$i][1] & "-" & $DownLoadInfo[$i][2]
-		EndIf
-		For $j = 1 To 2
-			If Not WinExists($__hwnd_vars) Then ExitLoop
-			$aThread = CreateThread($url, $hHTTPOpen, $range)
-			If Not @error Then ExitLoop
-			Sleep(200)
-		Next
-		If $i = 0 And _WinHttpQueryHeaders($aThread[0], $WINHTTP_QUERY_STATUS_CODE) = 200 Then ; 不支持断点续传
-			$DownLoadInfo[$i][0] = 0
-			$DownLoadInfo[$i][1] = 0
-		EndIf
-		$DownLoadInfo[$i][3] = $aThread[0] ; $hHttpRequest
-		$DownLoadInfo[$i][4] = $aThread[1] ; $hHttpConnect
-	Next
-
-	Local $n, $data, $RecvError, $RecvLen, $msg, $bytes
-	Local $Threads = UBound($DownLoadInfo)
-	Local $t = TimerInit()
-	Local $timeDiff, $timeinit = $t
-	Local $speed, $progress
-	Local $ErrorThreads, $LiveThreads, $FileError, $complete = 0
-	Local $size = 0, $a
-	Local $S[50] ; Stack for download speed calculation
-	$remotesize = $DownLoadInfo[$Threads - 1][2] + 1
-	If $resume Then
-		For $i = 0 To $Threads - 1
-			$size += $DownLoadInfo[$i][1] - $DownLoadInfo[$i][0]
-		Next
-	EndIf
-	For $i = 0 To UBound($S) - 1
-		$S[$i] = "0:" & $size
-	Next
-
-	Do
-		If Not WinExists($__hwnd_vars) Then ExitLoop
-		For $i = 0 To $Threads - 1
-			If Not WinExists($__hwnd_vars) Then ExitLoop 2
-			If Not $DownLoadInfo[$i][3] Or $DownLoadInfo[$i][3] = -1 Then
-				ContinueLoop
-			EndIf
-
-			If $complete Then
-				$complete = 0
-				$RecvError = -1
-				$RecvLen = 0
-			Else
-				If _WinHttpQueryDataAvailable($DownLoadInfo[$i][3]) Then
-					$bytes = @extended
-				Else
-					$bytes = Default
-				EndIf
-
-				$data = _WinHttpReadData($DownLoadInfo[$i][3], 2, $bytes) ; read binary
-				$RecvError = @error
-				$RecvLen = @extended
-			EndIf
-			If $RecvError = -1 Then ; 当前线程下载完成
-				_WinHttpCloseHandle($DownLoadInfo[$i][3])
-				_WinHttpCloseHandle($DownLoadInfo[$i][4])
-				$DownLoadInfo[$i][3] = -1
-				$DownLoadInfo[$i][4] = -1
-
-				; 判断是否有出错暂停的线程
-				$n = 0
-				For $j = 0 To $Threads - 1
-					If Not $DownLoadInfo[$j][3] Then
-						$n = $j
-						ExitLoop
-					EndIf
-				Next
-				; 尝试重新启动出错的线程
-				If $n Then
-					For $j = 1 To 3 ; 重试3次
-						Sleep(200)
-						$aThread = CreateThread($url, $hHTTPOpen, $DownLoadInfo[$n][1] & "-" & $DownLoadInfo[$n][2])
-						If Not @error Then
-							$DownLoadInfo[$n][3] = $aThread[0] ; $hHttpRequest
-							$DownLoadInfo[$n][4] = $aThread[1] ; $hHttpConnect
-							ExitLoop
-						EndIf
-					Next
-				EndIf
-			ElseIf $RecvError Then ; 出错，重试，断点续传
-				_WinHttpCloseHandle($DownLoadInfo[$i][3])
-				_WinHttpCloseHandle($DownLoadInfo[$i][4])
-				$DownLoadInfo[$i][3] = 0 ; 出错标志
-				$DownLoadInfo[$i][4] = 0 ; 出错标志
-				For $j = 1 To 3 ; 重试3次
-					Sleep(200)
-					$aThread = CreateThread($url, $hHTTPOpen, $DownLoadInfo[$i][1] & "-" & $DownLoadInfo[$i][2])
-					If Not @error Then
-						$DownLoadInfo[$i][3] = $aThread[0] ; $hHttpRequest
-						$DownLoadInfo[$i][4] = $aThread[1] ; $hHttpConnect
-						ExitLoop
-					EndIf
-				Next
-			ElseIf $RecvLen Then
-				FileSetPos($hDlFile, $DownLoadInfo[$i][1], 0)
-				If Not FileWrite($hDlFile, $data) Then
-					$FileError = 1
-					ExitLoop
-				Else
-					$DownLoadInfo[$i][1] += $RecvLen
-					If $DownLoadInfo[$i][1] > $DownLoadInfo[$i][2] + 1 Then
-						$DownLoadInfo[$i][1] = $DownLoadInfo[$i][2] + 1
-						$complete = 1 ; mark current thread for complete
-						$i = $i - 1 ; return to handle current thread
-					EndIf
-				EndIf
-			EndIf
-		Next
-
-		; 检查下载是否结束，是否出错
-		$size = 0
-		$ErrorThreads = 0
-		$LiveThreads = 0
-		For $i = 0 To $Threads - 1
-			$size += $DownLoadInfo[$i][1] - $DownLoadInfo[$i][0]
-			If $DownLoadInfo[$i][3] = 0 Then
-				$ErrorThreads += 1
-			ElseIf $DownLoadInfo[$i][3] <> -1 Then
-				$LiveThreads += 1
-			EndIf
-		Next
-
-		If $FileError Then
-			Return SetError(2, 0, $size & "|" & $remotesize & "|1||2|" & lang("Update", "SaveFileFailed", '保存已下载的文件出错'))
-		EndIf
-
-		If Not $LiveThreads And $ErrorThreads Then
-			Return SetError(10, 0, $size & "|" & $remotesize & "|1||10|") ; 下载出错，可续传
-		EndIf
-
-		If TimerDiff($t) > 200 Then
-			$speed = 0
-			$t = TimerInit()
-			$timeDiff = TimerDiff($timeinit)
-			_ArrayPush($S, $timeDiff & ":" & $size)
-			$a = StringSplit($S[0], ":")
-			If $a[0] >= 2 Then
-				$speed = ($size - $a[2]) / ($timeDiff - $a[1]) / 1.024
-				If $speed < 1000 Then
-					$speed = StringFormat("%.1fKB/s", $speed)
-				Else
-					$speed = StringFormat("%.1fMB/s", $speed / 1024)
-				EndIf
-			EndIf
-			$progress = StringFormat('%.1f% - %.1fMB / %.1fMB - %s', _
-					$size / $remotesize * 100, $size / 1024 / 1024, $remotesize / 1024 / 1024, $speed)
-			_SetVar("DLInfo", StringFormat("%d|%d||||%s ...  %s", $size, $remotesize, $LangDownloadingChrome, $progress))
-		EndIf
-	Until Not $LiveThreads
-
-	FileClose($hDlFile)
-	FileSetAttrib($localfile, "+A") ; Win8中没这行会出错
-	If $remotesize And ($size <> $remotesize Or $remotesize <> FileGetSize($localfile)) Then
-		Return SetError(3, 0, $size & "|" & $remotesize & "|1||3|" & lang("Update", "InstallerSizeError", '已下载的 Chrome 安装包大小不正确'))
-	Else
-		Return SetError(0, 0, $size & "|" & $remotesize & "|1|1||" & lang("Update", "ChromeDownloadFinished", 'Google Chrome 下载完成'))
-	EndIf
-EndFunc   ;==>__DownloadChrome
-#EndRegion DownloadChrome
-
-; #FUNCTION# ;===============================================================================
-; Name...........: CreateThread
-; Description ...: create thread
-; Syntax.........: CreateThread($url, $hHttpOpen, $range = "")
-; Parameters ....: $url - usr as "http://dl.google.com/chrome/install/912.12/chrome_installer.exe"
-;                  $hHttpOpen -
-;                  $range - request range as "0-10000"
-; Return values .: array
-;                  Success: [$hHttpRequest, $hHttpConnect]
-;                  failure: [0, 0] and set @error
-;============================================================================================
-Func CreateThread($url, $hHTTPOpen, $range = "")
-	Local $hHttpConnect, $hHttpRequest, $aHandle
-
-	Local $aUrl = HttpParseUrl($url) ; $aUrl[0] - host, $aUrl[1] - page, $aUrl[2] - port
-	$hHttpConnect = _WinHttpConnect($hHTTPOpen, $aUrl[0], $aUrl[2])
-
-	If $aUrl[2] = 443 Then
-		$hHttpRequest = _WinHttpOpenRequest($hHttpConnect, "GET", $aUrl[1], Default, Default, Default, _
-				BitOR($WINHTTP_FLAG_SECURE, $WINHTTP_FLAG_ESCAPE_DISABLE))
-	Else
-		$hHttpRequest = _WinHttpOpenRequest($hHttpConnect, "GET", $aUrl[1])
-	EndIf
-	If $range Then
-		_WinHttpSendRequest($hHttpRequest, "Range: bytes=" & $range & @CRLF)
-	Else
-		_WinHttpSendRequest($hHttpRequest)
-	EndIf
-	_WinHttpReceiveResponse($hHttpRequest)
-	Local $header = _WinHttpQueryHeaders($hHttpRequest, $WINHTTP_QUERY_STATUS_CODE)
-	If StringLeft($header, 1) <> "2" Or Not _WinHttpQueryDataAvailable($hHttpRequest) Then
-		_WinHttpCloseHandle($hHttpRequest)
-		_WinHttpCloseHandle($hHttpConnect)
-		Dim $aHandle[2] = [0, 0]
-		Return SetError(1, 0, $aHandle)
-	EndIf
-	Dim $aHandle[2] = [$hHttpRequest, $hHttpConnect]
-	Return SetError(0, 0, $aHandle)
-EndFunc   ;==>CreateThread
 
 Func InstallChrome($ChromeInstaller = "")
 	$ChromePath = FullPath($ChromePath)
@@ -3198,7 +2671,7 @@ Func InstallChrome($ChromeInstaller = "")
 	If ExtractChromeFiles($ChromeInstaller, $ChromeDir, $expected) Then
 		If $downloaded Then IniDelete($ChromeDir & "\~update\Update.ini", "Complete")
 		Local $prompt = lang("Update", "UpdateCloseChrome", '是否关闭 Chrome 浏览器以完成更新？\n点击“是”关闭浏览器，点击“否”推迟到下次启动时应用更新。')
-		If Not ChromeIsRunning($ChromePath, StringFormat($prompt)) Then $version = ApplyUpdate()
+		If Not ChromeIsRunning($ChromePath, StringFormat($prompt), $hSettings) Then $version = ApplyUpdate()
 	Else
 		Local $mismatch = @extended
 		Local $message = lang("Update", "ExtractChromeFailed", "提取 Google Chrome 程序文件失败！")
@@ -3267,14 +2740,12 @@ Func TrayTipProgress()
 EndFunc   ;==>TrayTipProgress
 
 Func EndUpdate()
-	If ProcessExists($iThreadPid) Then
-		_KillThread($iThreadPid)
-	EndIf
-	$iThreadPid = 0
+	WorkerStop()
 
 	If $downloadLock Then
 		Local $TempDir = $ChromeDir & "\~update"
-		If Not ChromeIsUpdating($ChromeDir) And FileExists($TempDir) And IniRead($TempDir & "\Update.ini", "Complete", "SHA256", "") = "" Then
+		If Not ChromeIsUpdating($ChromeDir) And FileExists($TempDir) And Not FileExists($TempDir & "\chrome_installer.exe.resume") And _
+				IniRead($TempDir & "\Update.ini", "Complete", "SHA256", "") = "" Then
 			DirRemove($TempDir, 1)
 		EndIf
 		UnlockDirectory($downloadLock)
@@ -3305,85 +2776,9 @@ Func ExitApp()
 				0, $hSettings)
 		If $msg = 7 Then Return
 		EndUpdate()
-	ElseIf ProcessExists($iThreadPid) Then
-		_KillThread($iThreadPid)
 	EndIf
 	Exit
 EndFunc   ;==>ExitApp
-
-; #FUNCTION# ;===============================================================================
-; Name...........: SplitPath
-; Description ...: 路径分割
-; Syntax.........: SplitPath($path, ByRef $dir, ByRef $file)
-;                  $path - 路径
-;                  $dir - 目录
-;                  $file - 文件名
-; Return values .: Success -
-;                  Failure -
-; Author ........: 甲壳虫
-;============================================================================================
-Func SplitPath($path, ByRef $dir, ByRef $file)
-	Local $pos = StringInStr($path, "\", 0, -1)
-	If $pos = 0 Then
-		$dir = "."
-		$file = $path
-	Else
-		$dir = StringLeft($path, $pos - 1)
-		$file = StringMid($path, $pos + 1)
-	EndIf
-EndFunc   ;==>SplitPath
-
-;~ 绝对路径转成相对于脚本目录的相对路径，
-;~ 如 .\dir1\dir2 或 ..\dir2
-Func RelativePath($path)
-	If $path = "" Then Return $path
-	If StringLeft($path, 1) = "%" Then Return $path
-	If Not StringInStr($path, ":") And StringLeft($path, 2) <> "\\" Then Return $path
-	If StringLeft(@ScriptDir, 3) <> StringLeft($path, 3) Then Return $path ; different driver
-	If StringRight($path, 1) <> "\" Then $path &= "\"
-	Local $r = '.\'
-	Local $pos, $dir = @ScriptDir & "\"
-	While 1
-		$path = StringReplace($path, $dir, $r)
-		If @extended Then ExitLoop
-		$pos = StringInStr($dir, "\", 0, -2)
-		If $pos = 0 Then ExitLoop
-		$dir = StringLeft($dir, $pos)
-		If StringLeft($r, 2) = '.\' Then
-			$r = '..\'
-		Else
-			$r = '..\' & $r
-		EndIf
-	WEnd
-	If StringRight($path, 1) = "\" Then $path = StringTrimRight($path, 1)
-	Return $path
-EndFunc   ;==>RelativePath
-
-;~ 相对于脚本目录的相对路径转换成绝对路径，输出结果结尾没有 “\”。
-Func FullPath($path)
-	If $path = "" Then Return $path
-	If StringLeft($path, 1) = "%" Then Return $path
-	If StringInStr($path, ":\") Or StringLeft($path, 2) = "\\" Then Return $path
-	If StringRight($path, 1) <> "\" Then $path &= "\"
-	Local $dir = @ScriptDir
-	If StringLeft($path, 2) = ".\" Then
-		$path = StringReplace($path, '.', $dir, 1)
-	ElseIf StringLeft($path, 3) <> "..\" Then
-		$path = $dir & "\" & $path
-	Else
-		Local $i, $n, $pos
-		$path = StringReplace($path, "..\", "")
-		$n = @extended
-		For $i = 1 To $n
-			$pos = StringInStr($dir, "\", 0, -1)
-			If $pos = 0 Then ExitLoop
-			$dir = StringLeft($dir, $pos - 1)
-		Next
-		$path = $dir & "\" & $path
-	EndIf
-	If StringRight($path, 1) = "\" Then $path = StringTrimRight($path, 1)
-	Return $path
-EndFunc   ;==>FullPath
 
 ;~ 判断是否有另一个 MyChrome 进程正在更新当前的 chrome
 ;~ 本程序是否正在更新 chrome 由 $IsUpdating 判断
@@ -3393,77 +2788,10 @@ Func ChromeIsUpdating($dir)
 
 	Local $pid = IniRead($UpdateIni, "general", "pid", "")
 	Local $exe = IniRead($UpdateIni, "general", "exe", "")
-	If $pid <> $iThreadPid And ProcessExists($pid) And ProcessExists($exe) Then
+	If $pid <> $iThreadPid And $pid And $exe And StringRegExpReplace(GetProcPath($pid), '.*\\', '') = $exe Then
 		Return 1
 	EndIf
 EndFunc   ;==>ChromeIsUpdating
-
-Func AppIsRunning($AppPath)
-	Local $exe = StringRegExpReplace($AppPath, '.*\\', '')
-	Local $list = ProcessList($exe)
-	For $i = 1 To $list[0][0]
-		If StringInStr(GetProcPath($list[$i][1]), $AppPath) Then
-			Return $list[$i][1]
-		EndIf
-	Next
-	Return 0
-EndFunc   ;==>AppIsRunning
-
-;~ 等待 chrome 浏览器关闭
-Func ChromeIsRunning($AppPath = "chrome.exe", $msg = "Do you want to close Chrome？")
-	If Not AppIsRunning($AppPath) Then Return 0
-	$var = MsgBox(52, 'MyChrome', $msg, 0, $hSettings)
-	If $var <> 6 Then Return 1
-	$exe = StringRegExpReplace($AppPath, '.*\\', '')
-	For $j = 1 To 20
-		; close chrome
-		$list = WinList("[REGEXPCLASS:(?i)Chrome; REGEXPTITLE:\S+]")
-		For $i = 1 To $list[0][0]
-			$pid = WinGetProcess($list[$i][1])
-			If StringInStr(GetProcPath($pid), $AppPath) Then
-				WinClose($list[$i][1])
-				WinWaitClose($list[$i][1], "", 2)
-			EndIf
-		Next
-		; kill chrome processes
-		Sleep(1000)
-		$list = ProcessList($exe)
-		For $i = 1 To $list[0][0]
-			If StringInStr(GetProcPath($list[$i][1]), $AppPath) Then
-				ProcessClose($list[$i][1])
-			EndIf
-		Next
-		If Not AppIsRunning($AppPath) Then Return 0
-	Next
-	Return 1
-EndFunc   ;==>ChromeIsRunning
-
-
-; #FUNCTION# ;===============================================================================
-; Name...........: HttpParseUrl
-; Description ...: 解析 http 网址
-; Syntax.........: HttpParseUrl($url)
-; Parameters ....: $url - 网址，如：http://dl.google.com/chrome/install/912.12/chrome_installer.exe
-; Return values .: Success - $Array[0] - host, 如：dl.google.com
-;                            $Array[1] - page, 如：/chrome/install/912.12/chrome_installer.exe
-;                            $Array[2] - port, 如：80
-;                  Failure - Returns empty sets @error
-; Author ........: 甲壳虫
-;============================================================================================
-Func HttpParseUrl($url)
-	Local $host, $page, $Port, $aResults[3]
-	Local $match = StringRegExp($url, '(?i)^https?://([^/]+)(/?.*)', 1)
-	If @error Then Return SetError(1, 0, $aResults)
-	$aResults[0] = $match[0] ; host
-	$aResults[1] = $match[1] ; page
-	If $aResults[1] = "" Then $aResults[1] = "/"
-	If StringLeft($url, 5) = "https" Then
-		$aResults[2] = 443
-	Else
-		$aResults[2] = 80
-	EndIf
-	Return SetError(0, 0, $aResults)
-EndFunc   ;==>HttpParseUrl
 
 ;===============================================================================
 ;~ 函数: TrayTipExists()
@@ -3515,36 +2843,6 @@ Func ReduceMemory($ProcID = @AutoItPID)
 	DllCall('kernel32.dll', 'int', 'CloseHandle', 'int', $ai_Handle[0])
 	Return $ai_Return[0]
 EndFunc   ;==>ReduceMemory
-
-; #FUNCTION# ;===============================================================================
-; 参考 http://www.autoitscript.com/forum/topic/63947-read-full-exe-path-of-a-known-windowprogram/
-; Name...........: GetProcPath
-; Description ...: 取得进程路径
-; Syntax.........: GetProcPath($Process_PID)
-; Parameters ....: $Process_PID - 进程的 pid
-; Return values .: Success - 完整路径
-;                  Failure - set @error
-;============================================================================================
-Func GetProcPath($pid = @AutoItPID)
-	If @OSArch <> "X86" And Not @AutoItX64 And Not _WinAPI_IsWow64Process($pid) Then ; much slower than dllcall method
-		Local $colItems = ""
-		Local $objWMIService = ObjGet("winmgmts:\\localhost\root\CIMV2")
-		$colItems = $objWMIService.ExecQuery("SELECT * FROM Win32_Process WHERE ProcessId = " & $pid, "WQL", _
-				0x10 + 0x20)
-		If IsObj($colItems) Then
-			For $objItem In $colItems
-				If $objItem.ExecutablePath Then Return $objItem.ExecutablePath
-			Next
-		EndIf
-		Return ""
-	Else
-		Local $hProcess = DllCall('kernel32.dll', 'ptr', 'OpenProcess', 'dword', BitOR(0x0400, 0x0010), 'int', 0, 'dword', $pid)
-		If (@error) Or (Not $hProcess[0]) Then Return SetError(1, 0, '')
-		Local $ret = DllCall(@SystemDir & '\psapi.dll', 'int', 'GetModuleFileNameExW', 'ptr', $hProcess[0], 'ptr', 0, 'wstr', '', 'int', 1024)
-		If (@error) Or (Not $ret[0]) Then Return SetError(1, 0, '')
-		Return $ret[3]
-	EndIf
-EndFunc   ;==>GetProcPath
 
 ; #FUNCTION# ====================================================================================================================
 ; Name ..........: _IsUACAdmin

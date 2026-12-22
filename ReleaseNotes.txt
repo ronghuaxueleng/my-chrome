@@ -1,0 +1,3 @@
+update=下载安装包时取消接收超时，支持自动重试和分段续传。支持跨主版本降级前备份或使用独立副本。新增独立配置、指定版本管理、用户数据备份恢复和坚果云配置恢复。修复外部程序退出管理，改进下载校验和鼠标兼容性。
+update_zh-TW=下載安裝包時取消接收逾時，支援自動重試和分段續傳。支援跨主版本降級前備份或使用獨立副本。新增獨立設定、指定版本管理、使用者資料備份還原和堅果雲設定還原。修正外部程式結束管理，改進下載驗證和滑鼠相容性。
+update_en-US=Installer downloads now wait without a receive timeout, retry automatically and resume saved ranges. Back up or isolate browser data before a major downgrade. Manage separate profiles and installed versions, back up and restore browser data, and restore settings from Nutstore. Improved download checks, external app handling and mouse compatibility.

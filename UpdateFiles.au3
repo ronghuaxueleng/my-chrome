@@ -20,13 +20,25 @@ Func UnlockDirectory($mutex)
 	_WinAPI_CloseHandle($mutex)
 EndFunc
 
-; The download worker can preallocate the full file before every range has arrived.
-; Only publish a cache record after it reports completion and the digest matches.
+; Require the upstream digest on both fresh downloads and retries. The local
+; SHA-256 also binds the cache record to the bytes from the completed download.
+Func VerifiedChromeDigest($file, $target, $expected)
+	If StringLeft($target, 9) = "Chromium-" Then
+		If Not StringRegExp($expected, '(?i)^[0-9a-f]{32}\z') Then Return ""
+		Local $md5 = _Crypt_HashFile($file, $CALG_MD5)
+		If @error Or Hex($md5) <> $expected Then Return ""
+	Else
+		If Not StringRegExp($expected, '(?i)^[0-9a-f]{64}\z') Then Return ""
+	EndIf
+	Local $hash = _Crypt_HashFile($file, $CALG_SHA_256)
+	If @error Then Return ""
+	If StringLen($expected) = 64 And Hex($hash) <> $expected Then Return ""
+	Return Hex($hash)
+EndFunc
+
 Func RememberChromeInstaller($dir, $target, $expected)
-	Local $hash = _Crypt_HashFile($dir & "\chrome_installer.exe", $CALG_SHA_256)
-	If @error Then Return False
-	Local $digest = Hex($hash)
-	If $expected <> "" And $digest <> $expected Then Return False
+	Local $digest = VerifiedChromeDigest($dir & "\chrome_installer.exe", $target, $expected)
+	If $digest = "" Then Return False
 	Return IniWriteSection($dir & "\Update.ini", "Complete", "Target=" & $target & @LF & "SHA256=" & $digest)
 EndFunc
 
@@ -35,9 +47,7 @@ Func CachedChromeInstaller($dir, $target, $expected)
 	If IniRead($ini, "Complete", "Target", "") <> $target Then Return False
 	Local $digest = IniRead($ini, "Complete", "SHA256", "")
 	If Not StringRegExp($digest, '(?i)^[0-9a-f]{64}\z') Then Return False
-	If $expected <> "" And $digest <> $expected Then Return False
-	Local $hash = _Crypt_HashFile($dir & "\chrome_installer.exe", $CALG_SHA_256)
-	Return Not @error And Hex($hash) = $digest
+	Return VerifiedChromeDigest($dir & "\chrome_installer.exe", $target, $expected) = $digest
 EndFunc
 
 Func UnpackChromeInstaller($installer, $temp)
